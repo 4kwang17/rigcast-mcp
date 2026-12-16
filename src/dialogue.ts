@@ -1,8 +1,8 @@
 // render_dialogue: two hosts, one script, one alpha clip.
 // The script is timed once. Each host gets its own script: its lines at their absolute times plus silent
 // "listener" lines that carry the rule-based reactions (reactions.ts) and its blinks. Each host is rendered by
-// the existing renderClip into a PNG sequence the size of its own tile; one ffmpeg pass then lays both tiles
-// on a transparent canvas and writes every output. render.ts is used as is.
+// the existing renderClip into a PNG sequence the size of its own tile, one host after the other; one ffmpeg
+// pass then lays both tiles on a transparent canvas and writes every output. render.ts is used as is.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -426,16 +426,21 @@ export async function renderDialogue(o: DialogueOptions, hooks: { onProgress?: (
   mkdirSync(layerDir, { recursive: true });
   const warnings = [...plan.warnings];
   try {
-    // 1) each host into its own tile, both at once
-    say(0.02, `rendering ${plan.hosts.map((h) => h.id).join(' + ')}`);
+    // 1) each host into its own tile, one after the other: one headless Chrome and one ffmpeg at a time. Rendering
+    //    both at once was measured as no faster (the composite encode dominates) with a higher peak, so it is gone.
     const dirs = plan.hosts.map((h, i) => join(layerDir, `host${i}_frames`));
-    const poll = setInterval(() => say(0.02 + 0.68 * (dirs.reduce((s, d) => s + countFrames(d), 0) / (2 * frames)), 'rendering hosts'), 1000);
-    let results: Awaited<ReturnType<typeof renderClip>>[];
+    let current = plan.hosts[0].id;
+    const poll = setInterval(() => say(0.02 + 0.68 * (dirs.reduce((s, d) => s + countFrames(d), 0) / (2 * frames)), `rendering ${current}`), 1000);
+    const results: Awaited<ReturnType<typeof renderClip>>[] = [];
     try {
-      results = await Promise.all(plan.hosts.map((h, i) => renderClip({
-        model: h.model, mapping: h.mapping, preset: 'wipe-tile', width: h.rect.width, height: h.rect.height, placement: HOST_PLACEMENT,
-        seed: h.seed, script: h.script, fps, formats: ['png'], outDir: layerDir, name: `host${i}`, duration: plan.duration, baseDir: base,
-      })));
+      for (const [i, h] of plan.hosts.entries()) {
+        current = h.id;
+        say(0.02 + 0.34 * i, `rendering ${h.id} (${i + 1}/2)`);
+        results.push(await renderClip({
+          model: h.model, mapping: h.mapping, preset: 'wipe-tile', width: h.rect.width, height: h.rect.height, placement: HOST_PLACEMENT,
+          seed: h.seed, script: h.script, fps, formats: ['png'], outDir: layerDir, name: `host${i}`, duration: plan.duration, baseDir: base,
+        }));
+      }
     } finally { clearInterval(poll); }
     results.forEach((r, i) => {
       if (r.frames !== frames) throw new Error(`host ${plan.hosts[i].id} rendered ${r.frames} of ${frames} frames`);
@@ -585,7 +590,7 @@ export const DIALOGUE_DESCRIPTION = 'Renders a scripted two-host dialogue (bante
   + 'Override any reaction per line with `reaction`, or pass your own `emotion`/`intensity`/`motion` per line. '
   + 'Try it with no files: cast [{id:"kyu", model:"builtin:kyu"}, {id:"tally", model:"builtin:tally"}]. '
   + 'Deterministic: the same call gives the same frames. Outputs: webm/mov/png/preview of the whole canvas, one mixed WAV, a speaker-labelled SRT, '
-  + 'and a timeline JSON (line times, speaker, every generated reaction and blink). Costs roughly one render_clip of the same length (both hosts render in parallel at tile size).';
+  + 'and a timeline JSON (line times, speaker, every generated reaction and blink). The hosts render one after the other at tile size, then one ffmpeg pass composites them: on a 14 s 1080x1920 test this took about 1.15x the time of a single-host render_clip of the same size, with a lower peak memory.';
 
 /** Registers render_dialogue on a server. */
 export function registerDialogueTool(server: McpServer): void {

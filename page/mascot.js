@@ -10,7 +10,10 @@
     hood: '#ff6b4a', hoodShade: '#dc4d2f', hoodHi: '#ff8a6a', cream: '#fff3da', tights: '#2f2b47',
     mint: '#3fe0b0', lamp: '#ff3d3d', irisTop: '#1b4f70', irisBot: '#5de8c8', pupil: '#12293f',
     mouthIn: '#7a2340', tongue: '#ff8b8b', blush: '#ff8fa3', tear: '#9ad9ff', gear: '#3a3354',
+    band: '#575078', lampCore: '#fff2ec', lampOn: '#ff6a5a', lampRim: '#c81e2e', lampGlow: '#ff5a50',
   };
+  // 'rgba(r,g,b,a)' from '#rrggbb' (same string the colours were written as before palettes existed)
+  const rgbaOf = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
 
   // ------------------------------------------------------------ drawing helpers (skeleton space)
   const parts = [];
@@ -191,11 +194,11 @@
     const x = 72, y = 966;
     if (on) {
       const halo = g.createRadialGradient(x, y, 6, x, y, 36);
-      halo.addColorStop(0, 'rgba(255,90,80,0.55)'); halo.addColorStop(1, 'rgba(255,90,80,0)');
+      halo.addColorStop(0, rgbaOf(C.lampGlow, 0.55)); halo.addColorStop(1, rgbaOf(C.lampGlow, 0));
       g.fillStyle = halo; g.beginPath(); g.arc(x, y, 36, 0, Math.PI * 2); g.fill();
     }
     const gr = g.createRadialGradient(x - 5, y + 6, 2, x, y, 16);
-    if (on) { gr.addColorStop(0, '#fff2ec'); gr.addColorStop(0.35, '#ff6a5a'); gr.addColorStop(1, '#c81e2e'); }
+    if (on) { gr.addColorStop(0, C.lampCore); gr.addColorStop(0.35, C.lampOn); gr.addColorStop(1, C.lampRim); }
     else { gr.addColorStop(0, '#b9b2c9'); gr.addColorStop(1, '#5d5670'); }
     g.beginPath(); g.arc(x, y, 15, 0, Math.PI * 2); fillStroke(g, gr, 3.5);
   }
@@ -205,10 +208,10 @@
   part('headset', [-240, 440, 240, 890], (g) => {
     g.lineCap = 'round';
     g.beginPath(); g.moveTo(-202, 612); g.bezierCurveTo(-218, 795, -120, 876, 0, 876); g.bezierCurveTo(120, 876, 218, 795, 202, 612);
-    g.lineWidth = 17; g.strokeStyle = INK; g.stroke(); g.lineWidth = 9; g.strokeStyle = '#575078'; g.stroke();
+    g.lineWidth = 17; g.strokeStyle = INK; g.stroke(); g.lineWidth = 9; g.strokeStyle = C.band; g.stroke();
     // mic boom from the left cup to the mouth
     g.beginPath(); g.moveTo(-206, 566); g.bezierCurveTo(-200, 500, -140, 470, -78, 474);
-    g.lineWidth = 9; g.strokeStyle = INK; g.stroke(); g.lineWidth = 4; g.strokeStyle = '#575078'; g.stroke();
+    g.lineWidth = 9; g.strokeStyle = INK; g.stroke(); g.lineWidth = 4; g.strokeStyle = C.band; g.stroke();
     g.beginPath(); g.roundRect(-92, 462, 30, 24, 11); fillStroke(g, C.mint, 4);
     for (const s of [-1, 1]) {
       g.beginPath(); g.roundRect(s * 202 - 24, 556, 48, 92, 20); fillStroke(g, C.gear, 4.5);
@@ -237,7 +240,7 @@
     g.fillStyle = C.hoodShade; g.fillRect(-160, 150, 320, 36);                 // hem band
     g.restore();
     g.beginPath(); g.moveTo(-82, 196); g.lineTo(82, 196); g.lineTo(64, 266); g.quadraticCurveTo(0, 276, -64, 266); g.closePath();
-    fillStroke(g, 'rgba(220,77,47,0.55)', 3.5);                                // pocket
+    fillStroke(g, rgbaOf(C.hoodShade, 0.55), 3.5);                             // pocket
     g.lineCap = 'round';
     line(g, [-22, 424, -27, 352], 5, C.cream); line(g, [22, 424, 28, 350], 5, C.cream);
     g.beginPath(); g.roundRect(-33, 336, 12, 18, 4); fillStroke(g, C.cream, 3);
@@ -466,8 +469,25 @@
     return A;
   }
 
+  // A palette variant redraws the same rig in other colours under another file name. Without one, build()
+  // gives the original Kyu, byte for byte.
+  let FILE = 'kyu', HASH = 'rigcast-kyu-1';
+  function withVariant(variant, fn) {
+    const saved = { ...C }, savedFile = FILE, savedHash = HASH;
+    try {
+      for (const [k, v] of Object.entries(variant.palette || {})) {
+        if (!(k in C) || !/^#[0-9a-f]{6}$/i.test(String(v))) throw new Error('bad palette entry ' + k);
+        C[k] = v;
+      }
+      if (!/^[a-z][a-z0-9-]{0,31}$/.test(variant.file || '')) throw new Error('bad variant file name');
+      FILE = variant.file; HASH = variant.hash || 'rigcast-' + variant.file + '-1';
+      return fn();
+    } finally { Object.assign(C, saved); FILE = savedFile; HASH = savedHash; }
+  }
+
   window.rigcastMascot = {
-    build(atlasWidth = 2048) {
+    build(atlasWidth = 2048, variant) {
+      if (variant) return withVariant(variant, () => window.rigcastMascot.build(atlasWidth));
       const items = parts.map(renderPart);
       const byName = Object.fromEntries(items.map((i) => [i.name, i]));
       const H = pack(items, atlasWidth);
@@ -481,7 +501,7 @@
         const a = d[i + 3];
         pm[i] = Math.round((d[i] * a) / 255); pm[i + 1] = Math.round((d[i + 1] * a) / 255); pm[i + 2] = Math.round((d[i + 2] * a) / 255); pm[i + 3] = a;
       }
-      const atlasText = ['kyu.png', `\tsize: ${atlasWidth}, ${H}`, '\tfilter: Linear, Linear', '\tpma: true',
+      const atlasText = [`${FILE}.png`, `\tsize: ${atlasWidth}, ${H}`, '\tfilter: Linear, Linear', '\tpma: true',
         ...items.flatMap((it) => [it.name, `\tbounds: ${it.ax}, ${it.ay}, ${it.w}, ${it.h}`])].join('\n') + '\n';
 
       const bones = BONES.map(([name, parent, x, y]) => {
@@ -504,7 +524,7 @@
         }
       }
       const skeleton = {
-        skeleton: { hash: 'rigcast-kyu-1', spine: '4.2.0', x: -260, y: 0, width: 520, height: 1010, images: './', audio: '' },
+        skeleton: { hash: HASH, spine: '4.2.0', x: -260, y: 0, width: 520, height: 1010, images: './', audio: '' },
         bones, slots, skins: [{ name: 'default', attachments: skin }], animations: animations(),
       };
       return { skeleton, atlasText, width: atlasWidth, height: H, rgba: pm };

@@ -46,6 +46,19 @@ test('audio drives the mouth: voiced part opens, silence closes', () => {
   assert.ok(m.open[28] < 0.05, 'closed in silence');
 });
 
+test('audio vowels are judged against the clip itself, not fixed band thresholds', () => {
+  // the whole clip is low-band heavy (fixed cut-offs called every frame "u"); the brighter half must still read as "a"
+  const sr = 16000;
+  const pcm = new Float32Array(sr);
+  for (let i = 0; i < sr; i++) {
+    const t = i / sr;
+    pcm[i] = 0.4 * Math.sin(2 * Math.PI * 330 * t) + (i >= sr / 2 ? 0.15 * Math.sin(2 * Math.PI * 1100 * t) : 0);
+  }
+  const m = mouthFromPcm(pcm, { fps: 30, sr, leadMs: 0 });
+  assert.ok(m.vowel.slice(16).filter((v) => v === 'a').length >= 8, 'brighter half reads as open "a"');
+  assert.ok(!m.vowel.slice(0, 15).includes('a'), 'darker half does not');
+});
+
 test('text vowels come from hangul jamo and kana rows', () => {
   assert.deepEqual(syllables('바보', 'ko').map((s) => s.vowel), ['a', 'o']);
   assert.deepEqual(syllables('かきく', 'ja').map((s) => s.vowel), ['a', 'i', 'u']);

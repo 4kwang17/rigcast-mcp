@@ -97,6 +97,35 @@ export function mouthFromPcm(pcm, o) {
     const form = new Float32Array(frames);
     const vowel = new Array(frames).fill(null);
     if (o.vowels !== false) {
+        // Crude formant reading: more mid-band energy (F1) -> open vowel, more high-band energy (F2) -> front vowel.
+        // Each frame is judged against this clip's own voiced frames, not fixed thresholds: absolute band ratios
+        // depend on the speaker's pitch and the recording, and fixed cut-offs put most frames of a typical TTS
+        // voice on 'u', the smallest mouth.
+        const voiced = [];
+        const ratio = new Array(frames);
+        for (let f = 0; f < frames; f++) {
+            if (open[f] < 0.15)
+                continue;
+            const [lo, mid, hi] = bands[f];
+            const tot = lo + mid + hi + 1e-12;
+            ratio[f] = [mid / tot, hi / tot];
+            voiced.push(f);
+        }
+        const rankOf = (k) => {
+            const s = voiced.map((f) => ratio[f][k]).sort((a, b) => a - b);
+            return (x) => {
+                let lo = 0, hi = s.length;
+                while (lo < hi) {
+                    const m = (lo + hi) >> 1;
+                    if (s[m] <= x)
+                        lo = m + 1;
+                    else
+                        hi = m;
+                }
+                return lo / Math.max(1, s.length);
+            };
+        };
+        const midRank = rankOf(0), highRank = rankOf(1);
         let prev = null, hold = 0;
         for (let f = 0; f < frames; f++) {
             if (open[f] < 0.15) {
@@ -104,17 +133,14 @@ export function mouthFromPcm(pcm, o) {
                 prev = null;
                 continue;
             }
-            const [lo, mid, hi] = bands[f];
-            const tot = lo + mid + hi + 1e-12;
-            const L = lo / tot, M = mid / tot, Hh = hi / tot;
-            // crude formant reading: F1 high -> open vowels, F2 high -> front vowels
+            const m = midRank(ratio[f][0]), h = highRank(ratio[f][1]);
             let v;
-            if (M > 0.42 && M >= L)
+            if (m >= 0.6 && m >= h)
                 v = 'a';
-            else if (Hh > 0.33)
-                v = L > M ? 'i' : 'e';
+            else if (h >= 0.6)
+                v = m >= 0.4 ? 'e' : 'i';
             else
-                v = Hh < 0.12 ? 'u' : 'o';
+                v = m + h < 0.6 ? 'u' : 'o';
             if (prev && v !== prev && hold < 2) {
                 v = prev;
                 hold++;
@@ -124,7 +150,7 @@ export function mouthFromPcm(pcm, o) {
             }
             prev = v;
             vowel[f] = v;
-            form[f] = Math.max(-1, Math.min(1, VOWEL_FORM[v] * 0.7 + (Hh - 0.25) * 1.2));
+            form[f] = Math.max(-1, Math.min(1, VOWEL_FORM[v] * 0.7 + (h - 0.5) * 0.6));
         }
     }
     return { open, form, vowel };

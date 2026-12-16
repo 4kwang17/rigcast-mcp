@@ -57,7 +57,7 @@ a transparent clip you can drop into Remotion, CapCut, Premiere or Resolve, with
   **Your own `emotion` / `motion` / `expression` always wins**: the MCP client's model makes the calls, rigcast does
   the deterministic default.
 - **Lip sync** from the decoded voice PCM: an RMS envelope with attack/release and a small lead, plus a rough vowel
-  shape from spectral bands. Without audio it reads the vowels from the text instead: Hangul jamo, kana rows, English
+  shape from spectral bands, read relative to the voice's own range. Without audio it reads the vowels from the text instead: Hangul jamo, kana rows, English
   vowel groups, with lips closing on ㅁ/ㅂ/ㅍ.
   Drives Live2D `ParamMouthOpenY` / `ParamMouthForm`, or Spine through a mouth slot (per-vowel attachments),
   a mouth animation track (faded by the envelope, as Blue Archive-style `Talk_01_M` tracks need) or a bone.
@@ -83,7 +83,8 @@ a transparent clip you can drop into Remotion, CapCut, Premiere or Resolve, with
 | MCP over stdio | official SDK client: list tools, `make_sample_rig`, `render_clip`, `render_still`, `analyze_script`, also from the `npm pack` tarball through `npx` |
 | **Live2D** | **implemented but not render-tested yet**: testing needs Cubism Core, and that download needs *your* license acceptance. The mapping proposal was checked on the Haru sample (F05 happy, F03 angry, F04 sad, F06 surprised, F07 embarrassed). |
 
-Speed on the dev machine (20-core laptop, Intel iGPU through ANGLE): the 18 s 1080x1920 demo, WebM + preview, took about 50 s.
+Speed on the dev machine (20-core laptop, Intel iGPU through ANGLE): the 18 s 1080x1920 demo, WebM + preview, took about 50 s
+when the machine was idle and about 2 minutes while other heavy jobs were running.
 
 ## Quick start
 

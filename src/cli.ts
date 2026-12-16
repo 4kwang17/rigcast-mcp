@@ -7,7 +7,8 @@ import { fetchCubismCore, spineRuntimePath, cubismCorePath, CUBISM_LICENSE_URL }
 import { findChrome, Stage } from './browser.js';
 import { renderClip, renderStill, inspectModel } from './render.js';
 import { makeSampleRig } from './mascot.js';
-import { findPackageDir } from './paths.js';
+import { backgroundPath, findPackageDir, inputPath, outputPath, resolveScriptPaths, type PathPolicy } from './paths.js';
+import { ensureFfmpeg, FFMPEG, ffmpegInstallHint } from './encode.js';
 
 const HELP = `rigcast-mcp — headless Live2D / Spine shorts-host renderer (MCP server)
 
@@ -22,6 +23,18 @@ const HELP = `rigcast-mcp — headless Live2D / Spine shorts-host renderer (MCP 
   rigcast-mcp render <job.json>       render_clip from a JSON file with the tool's arguments
   rigcast-mcp still <job.json>        render_still from a JSON file
 `;
+
+// CLI paths: '~' is expanded and relative paths stay relative to the current directory (no output-folder fallback).
+const CLI: PathPolicy = { redirect: false };
+const cliPaths = (o: any) => ({
+  ...o,
+  ...(o.model && { model: inputPath(o.model, 'model', CLI) }),
+  ...(o.atlas && { atlas: inputPath(o.atlas, 'atlas', CLI) }),
+  ...(typeof o.mapping === 'string' && { mapping: inputPath(o.mapping, 'mapping', CLI) }),
+  ...(o.background && { background: backgroundPath(o.background, CLI) }),
+  ...(o.outDir && { outDir: outputPath(o.outDir, CLI) }),
+  ...(o.script && { script: resolveScriptPaths(o.script, CLI) }),
+});
 
 const camel = (o: any) => {
   const m: Record<string, string> = { out_dir: 'outDir', mouth_gain: 'mouthGain', lip_lead_ms: 'lipLeadMs', mouth_open: 'mouthOpen', save_mapping: 'saveMapping' };
@@ -47,7 +60,7 @@ async function main() {
       return;
     case 'doctor': {
       const chrome = findChrome();
-      const ff = spawnSync(process.env.RIGCAST_FFMPEG || 'ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' });
+      const ff = spawnSync(FFMPEG, ['-hide_banner', '-encoders'], { encoding: 'utf8' });
       const enc = ff.stdout || '';
       let gl: unknown = null;
       if (chrome) {
@@ -57,6 +70,7 @@ async function main() {
       out({
         chrome, webgl: gl,
         ffmpeg: ff.status === 0, libvpx_vp9: /libvpx-vp9/.test(enc), prores_ks: /prores_ks/.test(enc), libx264: /libx264/.test(enc),
+        ...(ff.status !== 0 && { ffmpeg_hint: ffmpegInstallHint() }),
         spine_4x: 'bundled via npm (@esotericsoftware/spine-webgl 4.0-4.3)',
         live2d_core: cubismCorePath() || `missing (see ${CUBISM_LICENSE_URL}, then: rigcast-mcp fetch live2d-core --accept-live2d-license)`,
       });
@@ -74,16 +88,20 @@ async function main() {
       throw new Error('fetch what? spine-3.8 | live2d-core');
     }
     case 'sample-rig':
-      out(await makeSampleRig(rest[0] || 'kyu'));
+      await ensureFfmpeg();
+      out(await makeSampleRig(outputPath(rest[0] || 'kyu', CLI)));
       return;
     case 'inspect':
-      out(await inspectModel({ model: rest[0], thumbnail: false }));
+      if (!rest[0]) throw new Error('usage: rigcast-mcp inspect <model>');
+      out(await inspectModel({ model: inputPath(rest[0], 'model', CLI), thumbnail: false }));
       return;
     case 'render':
-      out(await renderClip({ ...camel(JSON.parse(readFileSync(rest[0], 'utf8'))), baseDir: process.cwd() }));
+      await ensureFfmpeg();
+      out(await renderClip({ ...cliPaths(camel(JSON.parse(readFileSync(rest[0], 'utf8')))), baseDir: process.cwd() }));
       return;
     case 'still':
-      out(await renderStill(camel(JSON.parse(readFileSync(rest[0], 'utf8')))));
+      await ensureFfmpeg();
+      out(await renderStill(cliPaths(camel(JSON.parse(readFileSync(rest[0], 'utf8'))))));
       return;
     default:
       process.stderr.write(HELP);

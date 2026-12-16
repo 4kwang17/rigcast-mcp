@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -10,7 +11,9 @@ import { loadMapping, emotionAction, type Mapping } from './mapping.js';
 import { resolveModel } from './model.js';
 import { makeSampleRig } from './mascot.js';
 import { SPINE_RUNTIMES } from './runtimes.js';
-import { PKG_ROOT } from './paths.js';
+import { PKG_ROOT, backgroundPath, inputPath, outputPath, resolveScriptPaths } from './paths.js';
+import { classifyBackground, ensureFfmpeg } from './encode.js';
+import { getJob, inputStamps, jobAnswer, startJob } from './jobs.js';
 
 const VERSION = JSON.parse(readFileSync(`${PKG_ROOT}/package.json`, 'utf8')).version as string;
 
@@ -28,7 +31,7 @@ const lineSchema = z.object({
 const scriptSchema = z.object({
   lines: z.array(lineSchema).optional().describe('The lines, in order. With `srt`, these are optional per-cue overrides (same index as the SRT cue).'),
   audio: z.string().optional().describe('One voice file for the whole clip (use with `srt`). Lip sync follows it.'),
-  srt: z.string().optional().describe('SRT subtitle file path, or the SRT text itself. Cue times become line times.'),
+  srt: z.string().optional().describe('SRT subtitle file path, or the SRT text itself (anything containing "-->"). Cue times become line times.'),
   lang: z.enum(['auto', 'ko', 'ja', 'en']).optional().describe('Language for emotion/lip-sync rules. Default auto-detects per line.'),
   gap: z.number().min(0).optional().describe('Seconds of silence between lines without explicit start. Default 0.35.'),
   lead_in: z.number().min(0).optional().describe('Seconds before the first line. Default 0.4.'),
@@ -49,7 +52,7 @@ const placementSchema = z.object({
 }).describe('Override the preset placement.');
 
 const modelArgs = {
-  model: z.string().describe('Absolute path to a Spine skeleton (.skel / .skel.bytes / .json, atlas next to it) or a Live2D .model3.json / .moc3, or a folder holding one.'),
+  model: z.string().describe('Path to a Spine skeleton (.skel / .skel.bytes / .json, atlas next to it) or a Live2D .model3.json / .moc3 (experimental: Cubism 4 framework via pixi-live2d-display, not render-tested), or a folder holding one. Absolute or \'~/...\' paths are safest; relative paths resolve against the server\'s working directory.'),
   atlas: z.string().optional().describe('Spine .atlas path if it is not next to the skeleton with the same name.'),
   mapping: z.union([z.string(), z.record(z.string(), z.any())]).optional().describe('Mapping JSON path or inline object (see inspect_model\'s proposed_mapping). Default: <model>.rigcast.json next to the model, else auto-detected.'),
   preset: z.enum(Object.keys(PRESETS) as [string, ...string[]]).optional().describe('Canvas + placement preset (see list_presets). Default shorts-bust.'),
@@ -71,6 +74,19 @@ const text = (o: unknown) => ({ type: 'text' as const, text: JSON.stringify(o, n
 const image = (path: string) => ({ type: 'image' as const, data: readFileSync(path).toString('base64'), mimeType: 'image/png' });
 const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: `rigcast error: ${(e as Error)?.message || e}` }] });
 
+/** Model, atlas and mapping file arguments as absolute paths ('~' expanded; a missing file names the path tried). */
+function modelPaths(a: { model: string; atlas?: string; mapping?: unknown }) {
+  return {
+    model: inputPath(a.model, 'model'),
+    atlas: a.atlas ? inputPath(a.atlas, 'atlas') : undefined,
+    mapping: typeof a.mapping === 'string' ? inputPath(a.mapping, 'mapping') : a.mapping as Mapping | undefined,
+  };
+}
+
+const outputsExist = (r: any) => Object.values(r?.outputs ?? {}).every((p) => typeof p === 'string' && existsSync(p));
+
+const waitArg = z.number().min(0).max(600).optional();
+
 export function createServer(): McpServer {
   const server = new McpServer({ name: 'rigcast', version: VERSION });
 
@@ -82,14 +98,14 @@ export function createServer(): McpServer {
     content: [text({
       presets: Object.fromEntries(Object.entries(PRESETS).map(([k, p]) => [k, { size: [p.width, p.height], description: p.description, placement: p.placement }])),
       formats: {
-        webm: 'VP9 with alpha (yuva420p) + Opus audio. Remotion / browsers / CapCut desktop.',
-        mov: 'ProRes 4444 with alpha (yuva444p10le) + PCM audio. Premiere / Resolve / Final Cut.',
+        webm: 'WebM: VP9 with alpha + Opus audio. ffprobe shows codec vp9, pix_fmt yuv420p and tag alpha_mode=1; decoding with libvpx-vp9 gives yuva420p. Import into specific video editors is not tested.',
+        mov: 'QuickTime: ProRes 4444 with alpha (prores_ks from yuva444p10le; ffprobe shows profile 4444, pix_fmt yuva444p12le) + 16-bit PCM audio. Import into specific video editors is not tested.',
         png: 'RGBA PNG sequence folder (frame_00000.png ...), audio as a separate WAV.',
-        preview: 'H.264 MP4 over `background` (colour, image or "checker") for a quick look.',
+        preview: 'H.264 MP4 (yuv420p, no alpha) over `background` (colour, "checker", image, GIF or video) for a quick look.',
       },
       emotions: EMOTIONS,
       spine_versions: Object.fromEntries(Object.entries(SPINE_RUNTIMES).map(([k, v]) => [k, v.source])),
-      live2d: 'Cubism 4/5 .model3.json via pixi-live2d-display; needs Live2D Cubism Core fetched by the user (license acceptance).',
+      live2d: 'experimental: Cubism 4 framework via pixi-live2d-display, not render-tested. Needs Live2D Cubism Core, which the user fetches after accepting its license.',
       mapping_format: {
         idle: 'Spine animation looped on track 0',
         emotions: '{ happy: {animation, track?, loop?, mix?, alpha?} | {expression, motion?: {group, index}} , ... }',
@@ -113,7 +129,10 @@ export function createServer(): McpServer {
     },
   }, async (a) => {
     try {
-      const r = await inspectModel({ model: a.model, atlas: a.atlas, mapping: a.mapping as any, saveMapping: a.save_mapping, thumbnail: a.thumbnail });
+      if (a.thumbnail !== false) await ensureFfmpeg();
+      const saveMapping = typeof a.save_mapping === 'string' ? outputPath(a.save_mapping) : a.save_mapping;
+      if (typeof saveMapping === 'string') mkdirSync(dirname(saveMapping), { recursive: true });
+      const r = await inspectModel({ ...modelPaths(a), saveMapping, thumbnail: a.thumbnail });
       const content: any[] = [text(r)];
       if (r.thumbnail) content.push(image(r.thumbnail));
       return { content };
@@ -130,13 +149,16 @@ export function createServer(): McpServer {
     },
   }, async (a) => {
     try {
-      const ts = await timeScript(a.script as any);
+      const script = resolveScriptPaths(a.script);
+      if (script.audio || script.lines?.some((l) => l.audio)) await ensureFfmpeg();
+      const ts = await timeScript(script as any);
       let mapping: Mapping | null = null;
       let kind: 'spine' | 'live2d' | null = null;
       if (a.model) {
-        const f = resolveModel(a.model);
+        const mp = modelPaths({ model: a.model, mapping: a.mapping });
+        const f = resolveModel(mp.model);
         kind = f.kind;
-        mapping = loadMapping((a.mapping as any) ?? null, f.mappingPath);
+        mapping = loadMapping(mp.mapping ?? null, f.mappingPath);
       }
       const lines = ts.lines.map((l) => {
         const res: any = { index: l.index, text: l.text, start: l.start, end: l.end, timing: l.timing, lang: l.emo.lang, emotion: l.emo.emotion, intensity: l.emo.intensity, source: l.emo.source, reasons: l.emo.reasons, audio: l.audio };
@@ -158,28 +180,50 @@ export function createServer(): McpServer {
 
   server.registerTool('render_clip', {
     title: 'Render a talking character clip',
-    description: 'Renders the character performing a script into transparent video: emotion → animation/expression switching, gestures, blinking, and lip sync from each line\'s voice audio (RMS envelope with attack/release + vowel shape from spectral bands) or, without audio, from the text\'s syllables. Rendering is offline and deterministic (the animation clock is stepped per frame). Outputs (pick with `formats`): webm (VP9 alpha), mov (ProRes 4444 alpha), png sequence, preview mp4 over a background; plus the mixed WAV and a timeline JSON (line times, emotions, cues) for captions. Returns file paths and timing. Typical cost: a few seconds of wall time per second of 1080x1920 video.',
+    description: 'Renders the character performing a script into transparent video: emotion → animation/expression switching, gestures, blinking, and lip sync from each line\'s voice audio (RMS envelope with attack/release; vowel shapes from LPC formants with the line text\'s vowel shares, or from spectral bands without text) or, without audio, from the text\'s syllables. Rendering is offline (the animation clock is stepped per frame); Spine renders gave identical frames across runs, Live2D is experimental and not render-tested. Outputs (pick with `formats`): webm (VP9 alpha), mov (ProRes 4444 alpha), png sequence, preview mp4 over a background; plus the mixed WAV and a timeline JSON (line times, emotions, cues) for captions. Returns file paths and timing. Typical cost: a few seconds of wall time per second of 1080x1920 video. Long renders keep running in the background: if the render is not finished after `wait_s` seconds this returns {status: "running", job_id, progress, eta_s, planned_outputs}; then call render_status with the job_id. An identical call (same arguments, unchanged input files) attaches to the running or finished job instead of rendering twice. One render runs at a time; later ones wait with stage "queued".',
     inputSchema: {
       ...modelArgs,
       script: scriptSchema,
       fps: z.number().int().min(1).max(60).optional().describe('Frames per second. Default 30.'),
       formats: z.array(z.enum(['webm', 'mov', 'png', 'preview'])).optional().describe('Default ["webm", "preview"].'),
-      background: z.string().optional().describe('Preview background: "#rrggbb", "checker" or an image path. Default dark slate.'),
-      out_dir: z.string().optional().describe('Output folder. Default $RIGCAST_OUT_DIR or ~/rigcast-renders.'),
+      background: z.string().optional().describe('Preview background: "#rrggbb", "checker", or the path of an image, GIF or video (GIFs and videos loop and are cut to the clip; their audio is not used). Default dark slate. A path that does not exist is an error. The webm / mov / png outputs are always transparent; "transparent" here gives a checkerboard preview.'),
+      out_dir: z.string().optional().describe('Output folder (created if needed; \'~/...\' works). Default $RIGCAST_OUT_DIR or ~/rigcast-renders. A relative folder goes under the server\'s working directory, or under the default folder when that directory is \'/\' or read-only.'),
       name: z.string().optional().describe('Base file name. Default rigcast-<timestamp>.'),
       mouth_gain: z.number().positive().optional().describe('Multiply mouth opening (default 1).'),
       lip_lead_ms: z.number().optional().describe('Open the mouth this many ms before the sound (default 40).'),
       duration: z.number().positive().optional().describe('Force the clip length in seconds.'),
+      wait_s: waitArg.describe('Seconds to wait for the render before answering with {status: "running", job_id}. Default 45 (under the 60 s request timeout many MCP clients use), max 600. The render continues either way.'),
     },
-  }, async (a) => {
+  }, async (a, extra) => {
     try {
-      const r = await renderClip({
-        model: a.model, atlas: a.atlas, mapping: a.mapping as any, preset: a.preset, width: a.width, height: a.height,
-        placement: placementOf(a.placement) as any, seed: a.seed, script: a.script as any, fps: a.fps, formats: a.formats,
-        background: a.background, outDir: a.out_dir, name: a.name, mouthGain: a.mouth_gain, lipLeadMs: a.lip_lead_ms, duration: a.duration,
-      });
-      return { content: [text(r)] };
+      await ensureFfmpeg();
+      const mp = modelPaths(a);
+      const script = resolveScriptPaths(a.script);
+      const background = backgroundPath(a.background);
+      if (background) classifyBackground(background); // a file that ffmpeg cannot read fails here, before Chrome starts
+      const opts = {
+        ...mp, preset: a.preset, width: a.width, height: a.height,
+        placement: placementOf(a.placement) as any, seed: a.seed, script: script as any, fps: a.fps, formats: a.formats,
+        background, outDir: outputPath(a.out_dir), name: a.name, mouthGain: a.mouth_gain, lipLeadMs: a.lip_lead_ms, duration: a.duration,
+      };
+      // colours, SRT text and absent files are skipped
+      const stamps = inputStamps([mp.model, mp.atlas, typeof mp.mapping === 'string' ? mp.mapping : undefined, background, script.audio, script.srt, ...(script.lines || []).map((l) => l.audio)], mp.model);
+      const { job } = startJob('render_clip', { ...opts, stamps }, (onProgress) => renderClip(opts, { onProgress }), { reusable: outputsExist });
+      return await jobAnswer(job, a.wait_s ?? 45, extra);
     } catch (e) { return fail(e); }
+  });
+
+  server.registerTool('render_status', {
+    title: 'Wait for a render job',
+    description: 'Waits up to `wait_s` seconds for a render_clip job that answered {status: "running", job_id} and returns the same result render_clip returns when it finishes (output paths, frames, lines, timing), or {status: "running", ...} again with progress and eta_s. Jobs run in the server process: they keep going when a request times out, stay available for 30 minutes after finishing, and are lost if the server restarts.',
+    inputSchema: {
+      job_id: z.string().describe('The job_id from a render_clip answer with status "running".'),
+      wait_s: waitArg.describe('Seconds to wait before answering "running" again. Default 45, max 600.'),
+    },
+  }, async (a, extra) => {
+    const job = getJob(a.job_id);
+    if (!job) return fail(`unknown job_id "${a.job_id}". Jobs live in the server process: they are kept for 30 minutes after finishing and are lost when the server restarts. Call render_clip again.`);
+    return jobAnswer(job, a.wait_s ?? 45, extra);
   });
 
   server.registerTool('render_still', {
@@ -193,16 +237,19 @@ export function createServer(): McpServer {
       time: z.number().min(0).max(30).optional().describe('Seconds of animation before the frame is taken. Default 0.8.'),
       mouth_open: z.number().min(0).max(1).optional().describe('Mouth opening 0..1. Default 0.'),
       vowel: z.enum(['a', 'i', 'u', 'e', 'o']).optional(),
-      background: z.string().optional().describe('"checker" (default), "transparent", "#rrggbb" or an image path.'),
-      out_dir: z.string().optional(),
+      background: z.string().optional().describe('"checker" (default), "transparent", "#rrggbb", or the path of an image (or the first frame of a GIF / video).'),
+      out_dir: z.string().optional().describe('Output folder (\'~/...\' works). Default $RIGCAST_OUT_DIR or ~/rigcast-renders.'),
       name: z.string().optional(),
     },
   }, async (a) => {
     try {
+      await ensureFfmpeg();
+      const background = backgroundPath(a.background);
+      if (background) classifyBackground(background);
       const r = await renderStill({
-        model: a.model, atlas: a.atlas, mapping: a.mapping as any, preset: a.preset, width: a.width, height: a.height,
+        ...modelPaths(a), preset: a.preset, width: a.width, height: a.height,
         placement: placementOf(a.placement) as any, seed: a.seed, emotion: a.emotion, expression: a.expression, motion: a.motion,
-        time: a.time, mouthOpen: a.mouth_open, vowel: a.vowel, background: a.background, outDir: a.out_dir, name: a.name,
+        time: a.time, mouthOpen: a.mouth_open, vowel: a.vowel, background, outDir: outputPath(a.out_dir), name: a.name,
       });
       return { content: [text(r), image(r.thumb)] };
     } catch (e) { return fail(e); }
@@ -212,10 +259,13 @@ export function createServer(): McpServer {
     title: 'Create the sample mascot rig',
     description: 'Writes "Kyu", rigcast\'s own original mascot (Spine 4.2 JSON + atlas + PNG, MIT licensed, drawn procedurally), with a ready mapping file: idle, talk, happy, sad, angry, surprised, embarrassed, thinking, blink, nod, wave, and per-vowel mouth attachments. Use it to try rigcast without any third-party model.',
     inputSchema: {
-      out_dir: z.string().describe('Folder to write kyu.json, kyu.atlas, kyu.png and kyu.rigcast.json into.'),
+      out_dir: z.string().describe('Folder to write kyu.json, kyu.atlas, kyu.png and kyu.rigcast.json into (\'~/...\' works). A relative folder goes under the server\'s working directory, or under ~/rigcast-renders when that directory is \'/\' or read-only.'),
     },
   }, async (a) => {
-    try { return { content: [text(await makeSampleRig(a.out_dir))] }; } catch (e) { return fail(e); }
+    try {
+      await ensureFfmpeg();
+      return { content: [text(await makeSampleRig(outputPath(a.out_dir)))] };
+    } catch (e) { return fail(e); }
   });
 
   return server;

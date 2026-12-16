@@ -18,8 +18,8 @@ test('stdio server: list tools, make the sample rig, render a transparent clip',
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'dist', 'cli.js')], stderr: 'ignore' }));
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name).sort(),
-      ['analyze_script', 'inspect_model', 'list_presets', 'make_sample_rig', 'render_clip', 'render_still']);
+    const names = tools.map((t) => t.name);
+    for (const n of ['analyze_script', 'inspect_model', 'list_presets', 'make_sample_rig', 'render_clip', 'render_still']) assert.ok(names.includes(n), n);
 
     const rig = await client.callTool({ name: 'make_sample_rig', arguments: { out_dir: join(dir, 'kyu') } });
     assert.ok(!rig.isError, rig.content?.[0]?.text);
@@ -34,6 +34,8 @@ test('stdio server: list tools, make the sample rig, render a transparent clip',
     });
     assert.ok(!res.isError, res.content?.[0]?.text);
     const out = JSON.parse(res.content[0].text);
+    // a short render answers with the finished result (the keys it had before render jobs existed)
+    assert.deepEqual(Object.keys(out).sort(), ['duration', 'fps', 'frames', 'gpu', 'lines', 'model', 'outputs', 'placement', 'render_seconds', 'size', 'warnings']);
     assert.equal(out.lines[0].emotion, 'happy');
     assert.ok(existsSync(out.outputs.webm));
     const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', out.outputs.webm]).toString());

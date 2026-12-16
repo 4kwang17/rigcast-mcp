@@ -1,0 +1,83 @@
+{
+  "kind": "spine",
+  "pma": true,
+  "crop": 0.8,
+  "idle": "idle",
+  "defaultMix": 0.2,
+  "emotions": {
+    "happy": {
+      "animation": "happy",
+      "track": 1,
+      "loop": true,
+      "mix": 0.2
+    },
+    "sad": {
+      "animation": "sad",
+      "track": 1,
+      "loop": true,
+      "mix": 0.3
+    },
+    "angry": {
+      "animation": "angry",
+      "track": 1,
+      "loop": true,
+      "mix": 0.2
+    },
+    "surprised": {
+      "animation": "surprised",
+      "track": 1,
+      "loop": false,
+      "mix": 0.1
+    },
+    "embarrassed": {
+      "animation": "embarrassed",
+      "track": 1,
+      "loop": true,
+      "mix": 0.25
+    },
+    "thinking": {
+      "animation": "thinking",
+      "track": 1,
+      "loop": true,
+      "mix": 0.3
+    }
+  },
+  "motions": {
+    "nod": {
+      "animation": "nod",
+      "track": 2,
+      "loop": false,
+      "mix": 0.15
+    },
+    "wave": {
+      "animation": "wave",
+      "track": 2,
+      "loop": false,
+      "mix": 0.2
+    }
+  },
+  "mouth": {
+    "mode": "attachment",
+    "slot": "mouth",
+    "half": "mouth_half",
+    "open": "mouth_a",
+    "vowels": {
+      "a": "mouth_a",
+      "i": "mouth_i",
+      "u": "mouth_u",
+      "e": "mouth_e",
+      "o": "mouth_o"
+    }
+  },
+  "blink": {
+    "animation": "blink",
+    "track": 3,
+    "interval": [
+      2.2,
+      5
+    ]
+  },
+  "notes": [
+    "Kyu sample rig made by rigcast (original, MIT). The \"talk\" animation cycles mouth shapes for animation-mode testing."
+  ]
+}

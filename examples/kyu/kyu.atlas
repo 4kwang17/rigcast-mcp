@@ -1,0 +1,66 @@
+kyu.png
+	size: 2048, 2528
+	filter: Linear, Linear
+	pma: true
+hair_back
+	bounds: 2, 2, 982, 870
+face
+	bounds: 918, 874, 782, 782
+eye_open
+	bounds: 1811, 1706, 202, 195
+eye_wide
+	bounds: 1607, 1706, 202, 209
+eye_happy
+	bounds: 490, 2335, 160, 78
+eye_closed
+	bounds: 718, 2335, 165, 72
+eye_sad
+	bounds: 1162, 1706, 223, 225
+eye_angry
+	bounds: 1387, 1706, 218, 225
+brow
+	bounds: 1741, 2335, 162, 51
+mouth_closed
+	bounds: 276, 2485, 74, 27
+mouth_frown
+	bounds: 104, 2485, 74, 28
+mouth_smile
+	bounds: 1565, 2335, 88, 60
+mouth_half
+	bounds: 1951, 2335, 56, 40
+mouth_a
+	bounds: 356, 2335, 84, 84
+mouth_i
+	bounds: 2, 2485, 100, 40
+mouth_u
+	bounds: 1905, 2335, 44, 48
+mouth_e
+	bounds: 1655, 2335, 84, 56
+mouth_o
+	bounds: 652, 2335, 64, 76
+mouth_wavy
+	bounds: 180, 2485, 94, 28
+blush
+	bounds: 885, 2335, 604, 72
+hair_front
+	bounds: 2, 874, 914, 830
+ahoge
+	bounds: 974, 1706, 186, 273
+lamp_on
+	bounds: 2, 2335, 148, 148
+lamp_off
+	bounds: 1491, 2335, 72, 72
+headset
+	bounds: 986, 2, 918, 853
+torso
+	bounds: 2, 1706, 622, 627
+arm
+	bounds: 626, 1706, 196, 479
+leg
+	bounds: 824, 1706, 148, 380
+tear
+	bounds: 442, 2335, 46, 83
+sweat
+	bounds: 292, 2335, 62, 118
+anger
+	bounds: 152, 2335, 138, 138

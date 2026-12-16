@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { serveStdio } from './server.js';
+import { fetchCubismCore, spineRuntimePath, cubismCorePath, CUBISM_LICENSE_URL } from './runtimes.js';
+import { findChrome, Stage } from './browser.js';
+import { renderClip, renderStill, inspectModel } from './render.js';
+import { makeSampleRig } from './mascot.js';
+import { findPackageDir } from './paths.js';
+
+const HELP = `rigcast-mcp — headless Live2D / Spine shorts-host renderer (MCP server)
+
+  rigcast-mcp                         run the MCP server on stdio (what MCP clients launch)
+  rigcast-mcp doctor                  check Chrome, WebGL, ffmpeg and runtimes
+  rigcast-mcp install-browser         download Playwright's Chromium (if you have no Chrome)
+  rigcast-mcp fetch spine-3.8         download the official Spine 3.8 runtime (otherwise fetched on first use)
+  rigcast-mcp fetch live2d-core --accept-live2d-license
+                                      download Live2D Cubism Core after you accept its license
+  rigcast-mcp sample-rig <dir>        write the Kyu sample mascot rig
+  rigcast-mcp inspect <model>         print model info + proposed mapping (JSON)
+  rigcast-mcp render <job.json>       render_clip from a JSON file with the tool's arguments
+  rigcast-mcp still <job.json>        render_still from a JSON file
+`;
+
+const camel = (o: any) => {
+  const m: Record<string, string> = { out_dir: 'outDir', mouth_gain: 'mouthGain', lip_lead_ms: 'lipLeadMs', mouth_open: 'mouthOpen', save_mapping: 'saveMapping' };
+  const r: any = {};
+  for (const [k, v] of Object.entries(o)) r[m[k] || k] = v;
+  if (r.placement) {
+    const pm: Record<string, string> = { anchor_x: 'anchorX', anchor_y: 'anchorY', margin_x: 'marginX', margin_y: 'marginY', offset_x: 'offsetX', offset_y: 'offsetY' };
+    r.placement = Object.fromEntries(Object.entries(r.placement).map(([k, v]) => [pm[k] || k, v]));
+  }
+  return r;
+};
+
+async function main() {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const out = (x: unknown) => process.stdout.write(JSON.stringify(x, null, 2) + '\n');
+  switch (cmd) {
+    case undefined:
+    case 'serve':
+      await serveStdio();
+      return;
+    case 'help': case '--help': case '-h':
+      process.stdout.write(HELP);
+      return;
+    case 'doctor': {
+      const chrome = findChrome();
+      const ff = spawnSync(process.env.RIGCAST_FFMPEG || 'ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' });
+      const enc = ff.stdout || '';
+      let gl: unknown = null;
+      if (chrome) {
+        const st = new Stage();
+        try { await st.open(); gl = await st.init(64, 64, 1, []); } catch (e) { gl = String((e as Error).message); } finally { await st.close(); }
+      }
+      out({
+        chrome, webgl: gl,
+        ffmpeg: ff.status === 0, libvpx_vp9: /libvpx-vp9/.test(enc), prores_ks: /prores_ks/.test(enc), libx264: /libx264/.test(enc),
+        spine_4x: 'bundled via npm (@esotericsoftware/spine-webgl 4.0-4.3)',
+        live2d_core: cubismCorePath() || `missing (see ${CUBISM_LICENSE_URL}, then: rigcast-mcp fetch live2d-core --accept-live2d-license)`,
+      });
+      return;
+    }
+    case 'install-browser': {
+      const cli = join(findPackageDir('playwright-core'), 'cli.js');
+      const r = spawnSync(process.execPath, [cli, 'install', 'chromium'], { stdio: 'inherit' });
+      process.exit(r.status ?? 1);
+    }
+    case 'fetch': {
+      const what = rest[0];
+      if (what === 'spine-3.8') { out({ path: await spineRuntimePath('3.8.0', (m) => console.error(m)) }); return; }
+      if (what === 'live2d-core') { out({ path: await fetchCubismCore(rest.includes('--accept-live2d-license'), (m) => console.error(m)) }); return; }
+      throw new Error('fetch what? spine-3.8 | live2d-core');
+    }
+    case 'sample-rig':
+      out(await makeSampleRig(rest[0] || 'kyu'));
+      return;
+    case 'inspect':
+      out(await inspectModel({ model: rest[0], thumbnail: false }));
+      return;
+    case 'render':
+      out(await renderClip({ ...camel(JSON.parse(readFileSync(rest[0], 'utf8'))), baseDir: process.cwd() }));
+      return;
+    case 'still':
+      out(await renderStill(camel(JSON.parse(readFileSync(rest[0], 'utf8')))));
+      return;
+    default:
+      process.stderr.write(HELP);
+      process.exit(2);
+  }
+}
+
+main().catch((e) => {
+  process.stderr.write(`rigcast: ${(e as Error)?.message || e}\n`);
+  process.exit(1);
+});

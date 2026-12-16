@@ -1,0 +1,11 @@
+node_modules/
+.venv/
+.cache/
+renders/
+rigcast-out/
+*.tgz
+*.log
+.DS_Store
+# fetched third-party runtimes and models never belong in the repo
+**/live2dcubismcore*.js
+test-models/

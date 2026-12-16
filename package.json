@@ -1,0 +1,54 @@
+{
+  "name": "rigcast-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that renders Spine / Live2D characters as transparent talking-host video (WebM alpha, ProRes 4444, PNG) from a script, with emotion switching and lip sync.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Kwanghee Choi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/4kwang17/rigcast-mcp.git"
+  },
+  "bin": {
+    "rigcast-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "page",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p . && chmod +x dist/cli.js",
+    "test": "node --test test/",
+    "fetch-test-models": "node scripts/fetch-test-models.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "spine",
+    "live2d",
+    "vtuber",
+    "shorts",
+    "alpha-video",
+    "lip-sync"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "pixi-live2d-display-lipsyncpatch": "^0.5.0-ls-8",
+    "pixi.js": "^7.4.3",
+    "playwright-core": "^1.66.0",
+    "spine-webgl-40": "npm:@esotericsoftware/spine-webgl@^4.0.31",
+    "spine-webgl-41": "npm:@esotericsoftware/spine-webgl@^4.1.56",
+    "spine-webgl-42": "npm:@esotericsoftware/spine-webgl@^4.2.121",
+    "spine-webgl-43": "npm:@esotericsoftware/spine-webgl@^4.3.14",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}

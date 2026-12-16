@@ -7,6 +7,8 @@ import { parseSrt, timeScript } from '../dist/script.js';
 import { skelBinaryVersion } from '../dist/model.js';
 import { proposeSpineMapping, classifyExpression } from '../dist/mapping.js';
 import { orderedSink } from '../dist/encode.js';
+import { SPINE_RUNTIMES } from '../dist/runtimes.js';
+import { readFileSync } from 'node:fs';
 
 test('lexicon tags KR / JP / EN lines', () => {
   assert.equal(analyzeEmotion('오늘 정말 기뻐').emotion, 'happy');
@@ -100,4 +102,15 @@ test('frames reach the encoder in index order', async () => {
   const s = orderedSink(0, async (b) => { got.push(b[0]); });
   await Promise.all([s.push(Buffer.from([2]), 2), s.push(Buffer.from([0]), 0), s.push(Buffer.from([1]), 1)]);
   assert.deepEqual(got, [0, 1, 2]);
+});
+
+test('npx_spine_42_rig_got_43_runtime', () => {
+  // npx ignores package-lock.json, so a caret alias (spine-webgl-42 -> ^4.2.121) installed 4.3.x and 4.0-4.2 rigs failed to load
+  const deps = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).dependencies;
+  for (const [key, rt] of Object.entries(SPINE_RUNTIMES)) {
+    if (!rt.npm) continue;
+    const range = deps[rt.npm].replace('npm:@esotericsoftware/spine-webgl@', '');
+    const k = key.replace('.', '\\.');
+    assert.match(range, new RegExp(`^(~${k}\\.\\d+|${k}\\.(\\d+|x))$`), `${rt.npm} must stay on Spine ${key}`);
+  }
 });

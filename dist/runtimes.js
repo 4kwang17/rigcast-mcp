@@ -36,8 +36,16 @@ async function download(url, dest) {
 export async function spineRuntimePath(version, log = () => { }) {
     const key = spineRuntimeKey(version);
     const rt = SPINE_RUNTIMES[key];
-    if (rt.npm)
-        return join(findPackageDir(rt.npm), 'dist', 'iife', 'spine-webgl.js');
+    if (rt.npm) {
+        const dir = findPackageDir(rt.npm);
+        // A Spine runtime reads only its own editor version's data, so a 4.2 rig on the 4.3 runtime fails deep inside it.
+        const got = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version;
+        if (spineRuntimeKey(got) !== key) {
+            throw new Error(`the Spine ${key} runtime ("${rt.npm}") is installed as spine-webgl ${got}, which cannot read Spine ${key} data. `
+                + 'Reinstall rigcast-mcp (for npx: clear the npx cache, e.g. `rm -rf ~/.npm/_npx`, and start it again).');
+        }
+        return join(dir, 'dist', 'iife', 'spine-webgl.js');
+    }
     const dir = cacheDir('runtimes', `spine-${key}`);
     const file = join(dir, 'spine-webgl.js');
     if (!existsSync(file) || statSync(file).size < 10000) {

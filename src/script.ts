@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { analyzeEmotion, type Emotion, type EmotionResult, type Lang } from './emotion.js';
 import { decodePcm, SR } from './audio.js';
 import { estimateSeconds } from './lipsync.js';
+import { expandHome, isSrtText } from './paths.js';
 
 export interface ScriptLine {
   text: string;
@@ -86,12 +87,16 @@ export async function timeScript(input: ScriptInput, baseDir = process.cwd()): P
   const leadIn = input.lead_in ?? 0.4;
   const tail = input.tail ?? 0.6;
   const lang = input.lang ?? 'auto';
-  const abs = (p: string) => resolve(baseDir, p);
+  const abs = (p: string) => resolve(baseDir, expandHome(p));
   let raw: (ScriptLine & { srtStart?: number; srtEnd?: number })[] = [];
   let globalAudio: TimedScript['globalAudio'];
 
   if (input.srt) {
-    const srtText = existsSync(abs(input.srt)) ? readFileSync(abs(input.srt), 'utf8') : input.srt;
+    let srtText = input.srt;
+    if (!isSrtText(input.srt)) {
+      if (!existsSync(abs(input.srt))) throw new Error(`srt file not found: ${abs(input.srt)} (pass an absolute path, a '~/...' path, or the SRT text itself)`);
+      srtText = readFileSync(abs(input.srt), 'utf8');
+    }
     const cues = parseSrt(srtText);
     if (!cues.length) throw new Error('SRT has no cues');
     const extra = input.lines || [];
@@ -102,7 +107,7 @@ export async function timeScript(input: ScriptInput, baseDir = process.cwd()): P
   if (!raw.length) throw new Error('script has no lines');
   if (input.audio) {
     const p = abs(input.audio);
-    if (!existsSync(p)) throw new Error(`audio not found: ${input.audio}`);
+    if (!existsSync(p)) throw new Error(`audio not found: ${p}`);
     globalAudio = { path: p, pcm: await decodePcm(p) };
   }
 
@@ -114,7 +119,7 @@ export async function timeScript(input: ScriptInput, baseDir = process.cwd()): P
     let pcm: Float32Array | undefined;
     if (l.audio) {
       const p = abs(l.audio);
-      if (!existsSync(p)) throw new Error(`line ${i + 1}: audio not found: ${l.audio}`);
+      if (!existsSync(p)) throw new Error(`line ${i + 1}: audio not found: ${p}`);
       pcm = await decodePcm(p);
       if (input.trim_silence !== false) pcm = trimSilence(pcm);
     }

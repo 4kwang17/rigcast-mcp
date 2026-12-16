@@ -296,7 +296,7 @@ the 1-minute load average from `uptime`.
 
 | Check | Result |
 |---|---|
-| Tests | `npm test`: 34 of 34 pass in 34 s (rule tests, one regression test per bug found, one stdio end-to-end smoke test, small stdio and in-process renders) |
+| Tests | `npm test`: 35 of 35 pass as CI runs them: fresh clone, Node 22, `npm ci`, SwiftShader (127 s at load 150; the GPU run of the earlier 34 took 34 s). Rule tests, one regression test per bug found, one stdio end-to-end smoke test, small stdio and in-process renders |
 | Spine determinism | the single-host demo call: 548 frames, decoded-frame md5 list identical across runs |
 | LivLiv determinism | Kyu PSD: 2 runs identical, 548/548 frames unique; under SwiftShader the frames differ from the GPU render (0/548 identical, 43.1 dB PSNR), so determinism is per GL backend |
 | Dialogue | the hero call: 2 runs identical (619/619 frames unique). On three test scripts ([duet.md](docs/features/duet.md#the-claim-and-how-it-was-tested)): listener lip-sync mouth ≤ 0.05 on 100% of partner-line frames; every mirrored emotion on its target frame (+0.3 s); blink onsets ≥ 6 frames apart |

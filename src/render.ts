@@ -2,13 +2,14 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Stage } from './browser.js';
 import { startEncoder, orderedSink, run, FFMPEG } from './encode.js';
-import { live2dCatalog, relUrl, resolveModel, type ModelFiles } from './model.js';
+import { live2dCatalog, relUrl, resolveCharacter, type CharacterFiles, type ModelKind } from './model.js';
 import { cubismCorePath, live2dPluginPath, spineRuntimePath, spineRuntimeKey, CUBISM_LICENSE_URL } from './runtimes.js';
 import { emotionAction, loadMapping, proposeLive2DMapping, proposeSpineMapping, type Action, type Mapping } from './mapping.js';
 import { resolveFrame, type Placement } from './presets.js';
 import { timeScript, type ScriptInput, type TimedScript } from './script.js';
 import { emptyTrack, mouthFromPcm, mouthFromText, place, type MouthTrack, type Vowel, VOWEL_FORM } from './lipsync.js';
 import { mix, SR, writeWav } from './audio.js';
+import { loadLivLiv } from './livliv.js';
 import { defaultOutDir } from './paths.js';
 import type { Emotion } from './emotion.js';
 
@@ -27,7 +28,7 @@ export interface FrameOptions {
 
 interface Loaded {
   stage: Stage;
-  files: ModelFiles;
+  files: CharacterFiles;
   mapping: Mapping;
   mappingSource: 'given' | 'sidecar' | 'proposed';
   proposed: Mapping;
@@ -42,11 +43,15 @@ const log = (m: string) => process.stderr.write(`[rigcast] ${m}\n`);
 
 /** Open a stage, load the model, settle the mapping and place the character. Caller must close loaded.stage. */
 export async function loadCharacter(o: FrameOptions): Promise<Loaded> {
-  const files = resolveModel(o.model, o.atlas);
+  const files = resolveCharacter(o.model, o.atlas);
   const fr = resolveFrame(o.preset, o.width, o.height, o.placement);
   const warnings: string[] = [];
   const stage = new Stage(log);
   try {
+    if (files.kind === 'livliv') {
+      const L = await loadLivLiv(stage, files, fr, o, log);
+      return { stage, files, ...L, width: fr.width, height: fr.height };
+    }
     await stage.open();
     const scripts: string[] = [];
     if (files.kind === 'spine') {
@@ -111,7 +116,7 @@ function mulberry32(a: number) {
   };
 }
 
-function actionCues(kind: 'spine' | 'live2d', a: Action | null, frame: number, intensity: number, layer: 'emotion' | 'motion'): Cue[] {
+function actionCues(kind: ModelKind, a: Action | null, frame: number, intensity: number, layer: 'emotion' | 'motion'): Cue[] {
   const out: Cue[] = [];
   if (kind === 'spine') {
     if (!a || !a.animation) {
@@ -131,7 +136,7 @@ function actionCues(kind: 'spine' | 'live2d', a: Action | null, frame: number, i
 }
 
 /** Resolve a script line's motion request to an action. */
-function motionAction(kind: 'spine' | 'live2d', map: Mapping, info: any, name: string): Action | null {
+function motionAction(kind: ModelKind, map: Mapping, info: any, name: string): Action | null {
   if (map.motions?.[name]) return map.motions[name];
   if (kind === 'spine') {
     if (info.animations?.some((a: any) => a.name === name)) return { animation: name, track: 2, loop: false };
@@ -150,7 +155,7 @@ export interface Timeline {
   warnings: string[];
 }
 
-export function buildTimeline(ts: TimedScript, kind: 'spine' | 'live2d', map: Mapping, info: any, fps: number, opts: { seed?: number; mouthGain?: number; lipLeadMs?: number } = {}): Timeline {
+export function buildTimeline(ts: TimedScript, kind: ModelKind, map: Mapping, info: any, fps: number, opts: { seed?: number; mouthGain?: number; lipLeadMs?: number } = {}): Timeline {
   const frames = Math.max(1, Math.round(ts.duration * fps));
   const F = (t: number) => Math.max(0, Math.min(frames - 1, Math.round(t * fps)));
   const cues: Cue[] = [];
@@ -387,9 +392,9 @@ export async function inspectModel(o: FrameOptions & { saveMapping?: string | bo
     const f = L.files;
     return {
       kind: f.kind,
-      files: f.kind === 'spine' ? { skeleton: f.skeleton, atlas: f.atlas, binary: f.binary } : { model3: f.model3 },
+      files: f.kind === 'spine' ? { skeleton: f.skeleton, atlas: f.atlas, binary: f.binary } : f.kind === 'live2d' ? { model3: f.model3 } : { [f.source]: f.file, ...(f.pictures ? { pictures: f.pictures } : {}) },
       version: f.kind === 'spine' ? f.version : undefined,
-      runtime: f.kind === 'spine' ? `spine-webgl ${spineRuntimeKey(f.version)}` : `pixi-live2d-display (Cubism 4 framework) + Cubism Core ${L.info.coreVersion}`,
+      runtime: f.kind === 'spine' ? `spine-webgl ${spineRuntimeKey(f.version)}` : f.kind === 'livliv' ? `@livliv-dev/player ${L.info.coreVersion.replace('livliv-player ', '')} (Apache-2.0)` : `pixi-live2d-display (Cubism 4 framework) + Cubism Core ${L.info.coreVersion}`,
       info: L.info,
       mapping_in_use: L.mappingSource,
       current_mapping: L.mappingSource === 'proposed' ? undefined : L.mapping,

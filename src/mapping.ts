@@ -20,7 +20,7 @@ export type MouthConfig =
   | { mode: 'bone'; bone: string; property?: 'scaleY' | 'scaleX' | 'y' | 'x' | 'rotation'; min?: number; max?: number; gain?: number };
 
 export interface Mapping {
-  kind?: 'spine' | 'live2d';
+  kind?: 'spine' | 'live2d' | 'livliv';
   skin?: string;
   pma?: boolean;
   scale?: number;

@@ -90,3 +90,19 @@ export function pixiPath(): string {
 export function live2dPluginPath(): string {
   return join(findPackageDir('pixi-live2d-display-lipsyncpatch'), 'dist', 'cubism4.min.js');
 }
+
+// ---------------------------------------------------------------- LivLiv Player (Apache-2.0)
+
+/** The exact @livliv-dev/player release rigcast drives. Its `runtime` entry (Puppet, LivelyIdle, ActionPlayer) is outside
+ *  LivLiv's compatibility promise, so package.json pins this version with no caret and the page checks it at load. */
+export const LIVLIV_PLAYER_VERSION = '0.7.2';
+
+/** Folder of the installed @livliv-dev/player ES modules (index.js, runtime.js, chunks/ ...), served to the page as lib/livliv/. */
+export function livlivDistDir(): string {
+  return join(findPackageDir('@livliv-dev/player'), 'dist');
+}
+
+/** Installed @livliv-dev/player version (null when it cannot be read). */
+export function livlivInstalledVersion(): string | null {
+  try { return JSON.parse(readFileSync(join(findPackageDir('@livliv-dev/player'), 'package.json'), 'utf8')).version ?? null; } catch { return null; }
+}

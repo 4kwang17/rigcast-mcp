@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # No GPU on hosted runners: headless Chrome draws WebGL through SwiftShader (RIGCAST_GL=swiftshader).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install ffmpeg (libvpx, libx264, prores_ks, libass)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: npm ci
+      - run: npm run build
+      - name: Committed dist/ matches the sources
+        run: git diff --exit-code -- dist
+      - name: Tests (rules, stdio smoke test, small renders)
+        env:
+          RIGCAST_GL: swiftshader
+          RIGCAST_CHROME: /usr/bin/google-chrome
+        run: npm test

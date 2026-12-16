@@ -1,0 +1,22 @@
+name: Feature request
+description: Something rigcast should be able to render or report
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you are trying to make
+      description: The video or workflow, and where rigcast falls short today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: A tool argument, output, character format or rule. If it is a listener or emotion rule, describe how you would check it.
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: It needs no paid API, cloud service or LLM call inside the server (the MCP client's model makes the judgement calls).

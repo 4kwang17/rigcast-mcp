@@ -25,9 +25,10 @@ Test fixtures fetched by `scripts/fetch-test-models.mjs` into the gitignored `.c
 
 Demo media in `docs/`:
 
-- Character: Kyu (MIT, this repo).
-- Voice in `docs/demo.mp4`: generated with [KRAFTON Raon-Speech-9B](https://huggingface.co/KRAFTON/Raon-Speech-9B) (default voice, no reference audio), licensed **CC-BY-NC-4.0**: the audio in the demo video is for non-commercial use with attribution.
-- Captions in the demo were rendered with ffmpeg `drawtext` using the system Noto Sans CJK font (SIL OFL); no font files are included.
+- Characters: Kyu and Tally (MIT, this repo; Tally is a palette variant of Kyu drawn by `page/mascot.js`).
+- Voices in `docs/hero.mp4` and `docs/demo.mp4`: generated with [KRAFTON Raon-Speech-9B](https://huggingface.co/KRAFTON/Raon-Speech-9B) (default voice, no reference audio), licensed **CC-BY-NC-4.0**: the audio in the demo videos is for non-commercial use with attribution. Tally's lines are the same voice pitched up about 3 semitones with ffmpeg.
+- Captions and labels in the demo media and `docs/social-preview.png` were rasterised by ffmpeg (`drawtext` / libass) with the system Noto Sans CJK (SIL OFL) and DejaVu Sans Mono fonts; no font files are included.
+- Backdrops are ffmpeg-generated gradients; no third-party art.
 
 ## Character assets
 

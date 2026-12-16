@@ -1,11 +1,15 @@
 # Duet: two hosts, one call (`render_dialogue`)
 
-![Kyu and Tally banter: one render_dialogue call](duet-demo.gif)
+![Kyu and Tally banter: one render_dialogue call](../hero.gif)
 
-One `render_dialogue` call made this: the bottom 800 px of the 1080x1920 preview, at 10 fps. The full clip with
-sound is [duet-demo.mp4](duet-demo.mp4) (540x960, 14 s). The transparent WebM came out of the same call;
-[duet-alpha.png](duet-alpha.png) is one decoded frame of it over a checkerboard. Kyu (left) and Tally (right) are
+One `render_dialogue` call made the characters in this clip (the README hero). The full clip with sound is
+[hero.mp4](../hero.mp4) (540x960, 20.6 s); the transparent WebM came out of the same call, and
+[hero-alpha.png](../hero-alpha.png) is one decoded frame of it over a checkerboard. Kyu (left) and Tally (right) are
 rigcast's MIT sample characters. The voices are Raon-Speech-9B (see [Credits](#credits)).
+[`scripts/make-duet-demo.mjs`](../../scripts/make-duet-demo.mjs) makes the call over stdio with the official SDK
+client, then dresses the call's preview MP4: captions from the SRT sidecar the call wrote (with an English gloss), and
+the two-lane strip at the top drawn from the timeline JSON it wrote (each host's lines, the listener's nods as ticks,
+mirrored emotions as dots, and a playhead).
 
 The call (file paths shortened):
 
@@ -18,12 +22,19 @@ The call (file paths shortened):
   "script": { "gap": 0.3, "lines": [
     { "speaker": "kyu",   "text": "안녕! 오늘은 탤리랑 둘이서 진행할게.", "audio": "voices/kyu1.wav", "motion": "wave" },
     { "speaker": "tally", "text": "헐, 진짜? 나도 나오는 거야?",          "audio": "voices/tally2.wav" },
-    { "speaker": "kyu",   "text": "응. 대본 한 번이면, 둘이 주고받는 영상이 나와.", "audio": "voices/kyu3.wav" }
+    { "speaker": "kyu",   "text": "응. 대본 한 번이면, 둘이 주고받는 영상이 나와.", "audio": "voices/kyu3.wav" },
+    { "speaker": "tally", "text": "와, 대박! 우리 진짜 방송 같다!",        "audio": "voices/tally6.wav" }
   ] },
   "layout": "duo-shorts",
   "background": "bg.png"
 }
 ```
+
+It returned 619 frames (20.633 s) with the lines tagged happy, surprised, neutral, surprised and 15 generated
+reactions (3 contagion, 5 nods at punctuation, 5 nods at audio pauses, 1 release, 1 attentive). Two runs of this
+call on 2026-12-17 gave identical decoded-frame md5 lists (619 of 619 frames unique) and identical SRT files;
+render_seconds 39.6 at load 4.6. The measurements below were taken on `demo14`, the same call without the fourth
+line (14.1 s), before the hero was extended.
 
 No emotion, reaction or blink was set by hand. In the clip:
 
@@ -214,9 +225,12 @@ prosody, and fixed delays.
 ## Credits
 
 The demo voices are KRAFTON/Raon-Speech-9B, default voice (no reference audio), licensed CC-BY-NC-4.0, so the demo
-audio is for non-commercial use. Tally's three lines are the same voice raised about 3 semitones with ffmpeg (median
-F0 ratio 1.17-1.20, same length). Whisper large-v3-turbo transcribes the takes as the script, except "탤리" heard
-as "텔리" and "응" as "음". The voice files are not in the repository; only the demo MP4 carries them.
+audio is for non-commercial use. Tally's lines are the same voice raised about 3 semitones with ffmpeg (median
+F0 ratio 1.17-1.20, same length). whisper-small transcribes all four hero takes as the script (checked 2026-12-17), except
+"탤리" heard as "텔리" and "응" as "음", which sound the same; whisper large-v3-turbo gave the same result on the
+earlier demo takes. The voice files are not in the
+repository; only the demo MP4 carries them. Captions were rasterised with libass using the system Noto Sans CJK and
+DejaVu Sans Mono fonts (no font files are included).
 
 ## 한국어
 

@@ -1,0 +1,34 @@
+name: Bug report
+description: A render failed, hung, or came out wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The tool you called, what you expected, and what you got (the error text or a frame of the output).
+    validations:
+      required: true
+  - type: textarea
+    id: call
+    attributes:
+      label: The tool call
+      description: The arguments you passed (render_clip / render_dialogue / ...). Shorten paths; never attach characters you may not share.
+      render: json
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `npx -y github:4kwang17/rigcast-mcp doctor`
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Character format
+      options: [Spine, LivLiv package, layered PSD, PNGTuber set, Live2D (experimental), built-in host, other]
+  - type: input
+    id: client
+    attributes:
+      label: MCP client and OS
+      placeholder: e.g. Claude Code 2.x on macOS 15, Claude Desktop on Windows 11

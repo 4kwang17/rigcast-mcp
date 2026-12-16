@@ -20,6 +20,14 @@ test('listener mirrors a strong partner emotion 0.3 s into the line and lets go 
   assert.deepEqual(got, [[2.7, 'surprised', 0.6, 'contagion'], [3.9, 'neutral', 0.3, 'release'], [6.3, 'neutral', 0.3, 'attentive']]);
 });
 
+test('short_partner_line_mirror_never_released: a line shorter than the 0.3 s latency still lets go', () => {
+  // "헐!" lasts 0.2 s, so the mirrored surprise shows at 2.7 s, after the line ended. The release rule read the
+  // face at the line end (still neutral) and skipped, leaving a surprised until its own line 9 s later.
+  const turns = [turn(0, 'a', '안녕', 0.4, 2.0), turn(1, 'b', '헐!', 2.4, 2.6, 'surprised', 0.8), turn(2, 'a', '그치?', 12, 13)];
+  const got = listenerReactions(turns, 'a', { nod: null }).map((r) => [r.t, r.emotion, r.rule]);
+  assert.deepEqual(got, [[2.7, 'surprised', 'contagion'], [3.1, 'neutral', 'release']]);
+});
+
 test('listener nods at sentence ends and audio pauses, at least 1.2 s apart', () => {
   const sr = 16000;
   const pcm = new Float32Array(sr * 2); // voiced, 0.5 s of silence at 1.0 s, voiced again

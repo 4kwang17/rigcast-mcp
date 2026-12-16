@@ -209,8 +209,10 @@ export function listenerReactions(turns: Turn[], host: string, opts: { nod?: str
     }
     if (!listen) continue;
     const t = r3(u.end + R.release);
-    if (stateAt(u.end) === 'neutral') continue;
-    if (nextDecisionAfter(u.end) <= u.end + R.staleLimit + 1e-9) continue;
+    // a line shorter than the latency gets its reaction after it ends: judge the face once that reaction shows
+    const seen = Math.max(u.end, r3(u.start + R.latency));
+    if (stateAt(seen) === 'neutral') continue;
+    if (nextDecisionAfter(seen) <= u.end + R.staleLimit + 1e-9) continue;
     if (speaksAt(turns, host, t)) continue;
     extra.push({ host, line: u.index, t, kind: 'emotion', emotion: 'neutral', intensity: 0.3, rule: 'release' });
     decisions.push({ t, emotion: 'neutral' });

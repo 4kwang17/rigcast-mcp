@@ -34,10 +34,17 @@ feature docs in `docs/features/` give the commands.
 - Backgrounds: GIF and video backgrounds loop (0.1.0 failed with ffmpeg exit 8). A missing background file is an
   error instead of a silent slate colour.
 - ffprobe is no longer needed at run time.
-- The README hero is now a two-host clip made by one `render_dialogue` call.
+- The README hero is now a two-host clip made by one `render_dialogue` call; its GIF is cropped to the captions and
+  the hosts, and the MP4 keeps the full short with the reaction strip.
+- Node 22 or newer (Node 20 reached end of life in April 2026 and was never tested).
 
 ### Fixed
 
+- Installed through `npx github:...`, every Spine 4.0, 4.1 and 4.2 rig failed to load ("IK Constraint not found",
+  "Bone name must not be null"): npx ignores `package-lock.json`, and the caret ranges of the `spine-webgl-40/41/42`
+  aliases all resolved to spine-webgl 4.3.14. The aliases now use tilde ranges, and a mismatched runtime is named in
+  the error (`npx_spine_42_rig_got_43_runtime`). Present since 0.1.0; through npx, the hero call now gives the same
+  frames as the lockfile install (619/619).
 - A missing ffmpeg now fails in 0.007 s with install commands; in 0.1.0 the call hung.
 - An ffmpeg that dies mid-stream fails in 0.47 s.
 - A partner line shorter than the 0.3 s reaction delay left the listener's mirrored emotion on for 9.25 s

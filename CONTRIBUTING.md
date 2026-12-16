@@ -12,7 +12,7 @@ node dist/cli.js doctor       # Chrome, WebGL, ffmpeg
 npm test
 ```
 
-You need Node 20+, ffmpeg with `libvpx-vp9`, `prores_ks` and `libx264`, and Google Chrome (or
+You need Node 22+, ffmpeg with `libvpx-vp9`, `prores_ks` and `libx264`, and Google Chrome (or
 `node dist/cli.js install-browser`). Without them, `RIGCAST_SKIP_RENDER_TESTS=1 npm test` runs only the rule tests.
 CI runs the whole suite on Ubuntu without a GPU (`RIGCAST_GL=swiftshader`).
 

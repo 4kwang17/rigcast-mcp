@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Rebuilds the README hero: docs/hero.gif, docs/hero.mp4 and docs/hero-alpha.png.
+// Rebuilds the README hero: docs/hero.gif, docs/hero.mp4, docs/hero-alpha.png and docs/social-preview.png.
 //
 //   npm run build && node scripts/make-duet-demo.mjs <voice dir> [work dir] [docs dir]
 //
@@ -143,12 +143,14 @@ const n = dots.length;
 fc += `;[s${n}][1:v]overlay=x='${X0}+(t/${D})*${X1 - X0}-3':y=${LY.kyu - 12}:eval=frame:shortest=1,subtitles=${assPath}${existsSync(fontsdir) ? `:fontsdir=${fontsdir}` : ''}[v]`;
 ff(...inputs, '-filter_complex', fc, '-map', '[v]', '-map', '0:a', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'copy', burned);
 
-// 6) README media: MP4 with sound (540x960), looping GIF (360x640, 10 fps), one alpha frame over a checkerboard, and the
-//    1280x640 social preview (the hosts from the transparent WebM over the backdrop, with the name)
+// 6) README media: the full short as MP4 with sound (540x960); a looping GIF (10 fps) cropped to the caption and the
+//    two hosts, so they show on the README's first screen; one alpha frame over a checkerboard; and the 1280x640
+//    social preview (the hosts from the transparent WebM over the backdrop, with the name)
 const mp4 = join(docs, 'hero.mp4'), gif = join(docs, 'hero.gif'), alpha = join(docs, 'hero-alpha.png'), social = join(docs, 'social-preview.png');
 ff('-i', burned, '-vf', 'scale=540:960:flags=lanczos', '-c:v', 'libx264', '-preset', 'slow', '-crf', '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', mp4);
 const GIF_W = Number(process.env.DEMO_GIF_W) || 360, GIF_FPS = Number(process.env.DEMO_GIF_FPS) || 10;
-ff('-i', burned, '-filter_complex', `fps=${GIF_FPS},scale=${GIF_W}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=${process.env.DEMO_GIF_COLORS || 64}:stats_mode=diff[p];[b][p]paletteuse=dither=${process.env.DEMO_GIF_DITHER || 'bayer:bayer_scale=5'}:diff_mode=rectangle`, '-loop', '0', gif);
+const GIF_CROP = process.env.DEMO_GIF_CROP || '1080:1100:0:820'; // w:h:x:y of the 1080x1920 short: caption + hosts
+ff('-i', burned, '-filter_complex', `fps=${GIF_FPS},crop=${GIF_CROP},scale=${GIF_W}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=${process.env.DEMO_GIF_COLORS || 64}:stats_mode=diff[p];[b][p]paletteuse=dither=${process.env.DEMO_GIF_DITHER || 'bayer:bayer_scale=5'}:diff_mode=rectangle`, '-loop', '0', gif);
 const midFrame = Math.round(((out.lines[1].start + out.lines[1].end) / 2) * out.fps);
 ff('-c:v', 'libvpx-vp9', '-i', out.outputs.webm, '-f', 'lavfi', '-i', `color=c=0xcfcfcf:s=${W}x${H}:r=${out.fps}`,
   '-filter_complex', `[1:v]geq=lum='if(eq(mod(floor(X/24)+floor(Y/24),2),0),207,160)':cb=128:cr=128,format=rgba[c];[c][0:v]overlay=format=auto:shortest=1,select='eq(n\\,${midFrame})',crop=1080:800:0:1120,scale=540:-2:flags=lanczos`,

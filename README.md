@@ -1,14 +1,23 @@
 # rigcast-mcp
 
-**An MCP server that performs a script with 2D characters and renders it as transparent video: one host, or two
-hosts bantering, with lip sync, per-line emotions and listener reactions.**
+**Script in, transparent talking-host video out.** rigcast is an MCP server that has 2D characters perform a script:
+one host, or two hosts bantering, with lip sync, per-line emotions and listener reactions.
 
 <p align="center">
-  <img src="docs/hero.gif" width="360" alt="Two sample hosts, Kyu and Tally, banter in Korean at the bottom of a 9:16 short. The listener mirrors the speaker's surprise and nods; a strip at the top shows each host's lines, the nods and the mirrored emotions.">
+  <img src="docs/hero.gif" width="360" alt="Two sample hosts, Kyu and Tally, banter in Korean with English glosses. While one talks, the other mirrors a strong emotion and nods.">
 </p>
 
-**Sound on: [docs/hero.mp4](docs/hero.mp4).** Everything the two characters do in this clip came from this one
-`render_dialogue` call (paths shortened):
+<p align="center"><b>Sound on:</b> <a href="docs/hero.mp4">docs/hero.mp4</a> is the full 9:16 short, with a strip that marks each nod and mirrored emotion.</p>
+
+```bash
+npx -y github:4kwang17/rigcast-mcp doctor   # once: installs, checks Chrome, WebGL, ffmpeg
+claude mcp add rigcast -- npx -y github:4kwang17/rigcast-mcp
+```
+
+Then ask: *"Make the rigcast sample mascot as a PSD in ~/kyu-psd, then render it saying '안녕! 반가워!' as a
+bottom-right wipe."* That route needs no Spine or Live2D licence. Other clients: [Quick start](#quick-start).
+
+Everything the two characters do in the clip above came from this one `render_dialogue` call (paths shortened):
 
 ```json
 {
@@ -30,15 +39,9 @@ Only the wave on line 1 was set by hand. rigcast tagged the lines happy, surpris
 Korean lexicon and punctuation. It generated 15 listener reactions: 3 mirrored emotions, 10 nods at sentence ends and
 voice pauses, 1 release and 1 attentive. The call returned a transparent WebM, the preview MP4, one WAV, a
 speaker-labelled SRT and a timeline JSON. [`scripts/make-duet-demo.mjs`](scripts/make-duet-demo.mjs) makes the call
-and then burns two things into the preview: the captions from that SRT (plus an English gloss), and the strip at the
-top, drawn from the timeline JSON. Two runs of the call gave identical frames (619 of 619 decoded-frame md5s).
-
-```bash
-claude mcp add rigcast -- npx -y github:4kwang17/rigcast-mcp
-```
-
-Then ask: *"Make the rigcast sample mascot as a PSD in ~/kyu-psd, then render it saying '안녕! 반가워!' as a
-bottom-right wipe."* That route needs no Spine or Live2D licence.
+and then burns into the preview the captions from that SRT (plus an English gloss) and, in the MP4, the strip drawn
+from the timeline JSON; the GIF is cropped to the captions and the hosts. Repeated runs of the call on the build
+machine gave identical frames (619 of 619 decoded-frame md5s), including a run from a fresh `npx` install.
 
 ## What it does
 
@@ -58,11 +61,11 @@ bottom-right wipe."* That route needs no Spine or Live2D licence.
   and their blinks are kept at least 6 frames apart. The two hosts can be different kinds, for example a Spine rig
   and a PSD.
 - **Video out.** WebM (VP9 with alpha) with Opus audio, QuickTime ProRes 4444 with alpha, a PNG sequence, and a
-  preview MP4 over a colour, image, GIF or looping video. Every render also writes the mixed WAV and a timeline JSON
-  (line times, emotions, cues); dialogues add a speaker-labelled SRT.
+  preview MP4 over a colour, image, GIF or looping video. Every render writes a timeline JSON (line times, emotions,
+  cues), plus the mixed WAV when the script has audio; dialogues add a speaker-labelled SRT.
 - **Deterministic.** The animation clock is stepped once per frame, never by wall time. Blinks and idle choices are
-  seeded. The same call gave the same frames on the same machine and GL backend, measured for the Spine, LivLiv and
-  dialogue paths.
+  seeded. The same call gave the same frames on the same machine, GL backend and runtime versions, measured for the
+  Spine, LivLiv and dialogue paths.
 - **Long renders survive client timeouts.** A render that runs past `wait_s` (45 s by default) answers
   `{status: "running", job_id}`; `render_status` returns the result. An identical retry attaches to the running job
   instead of rendering twice.
@@ -77,7 +80,7 @@ or voice files, into a deterministic transparent clip.
 In GitHub and MCP Registry searches on 2026-12-17, no other MCP server was found that performs a script with an
 existing 2D character and writes a transparent talking-host clip. That is a search result, not proof that none
 exists. Nearby projects do parts of the job well. The star counts below are from the GitHub API on 2026-12-17; the
-descriptions follow each project's own README.
+descriptions follow each project's own README, or its MCP Registry entry where it has no public repository.
 
 | Project | What it does | What it does not do for this job |
 |---|---|---|
@@ -90,6 +93,8 @@ descriptions follow each project's own README.
 | [livliv-dev/stage](https://github.com/livliv-dev/stage) (97) | live AI VTuber stage for up to 30 characters, MP4 recording, characters alone through OBS | live and LLM-driven, not scripted line playback into an alpha file |
 | [dikmri/zundamon-video](https://github.com/dikmri/zundamon-video) (1) | Claude Code skill for 掛け合い explainer videos with VOICEVOX and mouth flaps | Windows-only, opaque MP4, no MCP |
 | [Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) (15,310), [moeru-ai/airi](https://github.com/moeru-ai/airi) (52,399) | real-time AI companions with Live2D / VRM avatars | real-time apps, not offline renders of a script |
+| MCP Registry: `com.puppetry/mcp-server`, `io.github.freelipsync/freelipsync`, `ai.bithuman/characters` | talking (or singing) clips from a photo, image or video plus a script or audio | generated through each vendor's API or hosted endpoint, not a character you supply played back on your machine |
+| MCP Registry: `app.agent2x/agent2avatar`, `io.github.Graphyti/graphyti-characters` | lip-synced 3D characters (a VRM avatar; Blender rigs) | 3D; no Spine, PSD or PNGTuber characters |
 | Adobe Character Animator, Reallusion Cartoon Animator | PSD puppets, audio lip sync, transparent export | paid desktop GUIs; not headless or callable by an agent |
 
 rigcast's claim is the combination: MCP, characters you already have (or licence-free ones), voice-driven
@@ -97,8 +102,8 @@ performance with listener reactions, and deterministic alpha output. It does not
 
 ## Quick start
 
-You need **Node 20+** (CI runs 22), **ffmpeg** on `PATH` (with `libvpx-vp9`, `prores_ks` and `libx264`) and
-**Google Chrome**. Without Chrome, run `npx -y github:4kwang17/rigcast-mcp install-browser` to get Playwright's
+You need **Node 22+** (tested on 22 and 26), **ffmpeg** on `PATH` (with `libvpx-vp9`, `prores_ks` and `libx264`)
+and **Google Chrome**. Without Chrome, run `npx -y github:4kwang17/rigcast-mcp install-browser` to get Playwright's
 Chromium. No GPU is needed: without WebGL on the GPU, rigcast falls back to SwiftShader, which is slower.
 
 ```bash
@@ -107,8 +112,9 @@ npx -y github:4kwang17/rigcast-mcp doctor   # fills the npx cache, checks Chrome
 
 Run `doctor` once before adding the server. The first `npx` launch downloads the package and its dependencies, and
 that can take longer than Claude Code's 30 s server-startup timeout (`MCP_TIMEOUT`, per the
-[Claude Code environment variable reference](https://code.claude.com/docs/en/env-vars)). You can also start Claude
-Code with a higher limit, e.g. `MCP_TIMEOUT=120000 claude`.
+[Claude Code environment variable reference](https://code.claude.com/docs/en/env-vars)): with an empty npm cache,
+`doctor` took 31 s on the build machine. You can also start Claude Code with a higher limit, e.g.
+`MCP_TIMEOUT=120000 claude`.
 
 **Claude Code**
 
@@ -298,7 +304,7 @@ the 1-minute load average from `uptime`.
 | Lip sync on screen (LivLiv) | Pearson r between mouth opening and mouth-region pixel change: PSD 0.767, `.livliv` 0.607, PNGTuber 0.457 |
 | Vowels | synthetic あいうえお: 0.917 per-frame accuracy (0.267–0.483 in 0.1.0). With wrong line text the vowels follow the text: on real speech, vowel accuracy is not measured |
 | First run | missing ffmpeg → error with install commands in 0.007 s (0.1.0 hung); `~/kyu` from a server in `/` → `$HOME/kyu` (0.1.0: `EACCES`); MP4 / GIF backgrounds loop (0.1.0: ffmpeg exit 8) |
-| Distribution | `npm pack` tarball run with `npx`: tools listed and a clip rendered over stdio |
+| Distribution | `npx -y` from a fresh git clone with an empty npm cache, driven over stdio by the SDK client from `/`: `doctor` in 31 s; spineboy 3.8, 4.0, 4.1, 4.2 and 4.3 (`.skel` and `.json`) each rendered; the hero call gave the build machine's frames (619/619 md5s) |
 
 Speed, 1080x1920, WebM + preview: the 18.3 s single-host demo took 25.4 s on 0.1.0 (load 0.5) and 27.3 s on this
 version (load 5.2); the 20.6 s two-host hero took 39.6 s (load 4.6). A dialogue costs about 1.15x a single-host render of the same size and length, with a lower
@@ -381,7 +387,7 @@ node scripts/make-duet-demo.mjs <voice dir>    # rebuild docs/hero.* and docs/so
 제스처를 바꾸고, 음성이나 텍스트로 립싱크합니다. 출력은 WebM(VP9 알파), ProRes 4444, PNG 시퀀스, 미리보기 MP4이고,
 WAV, 타임라인 JSON, (대화일 때) 화자 이름이 붙은 SRT를 함께 만듭니다.
 
-- 설치: `claude mcp add rigcast -- npx -y github:4kwang17/rigcast-mcp` (Node 20+, ffmpeg, Chrome 필요). 첫 실행 전에
+- 설치: `claude mcp add rigcast -- npx -y github:4kwang17/rigcast-mcp` (Node 22+, ffmpeg, Chrome 필요). 첫 실행 전에
   `npx -y github:4kwang17/rigcast-mcp doctor`를 한 번 돌려 두면 시작 시간 초과를 피할 수 있습니다.
 - 라이선스 걱정 없이 써 보려면 `make_sample_rig {kind: "psd"}`로 샘플 "큐"를 PSD로 만드세요. PSD, PNGTuber, `.livliv`는
   LivLiv Player(Apache-2.0)로 재생되며 Spine이나 Live2D 코드를 전혀 불러오지 않습니다.
@@ -402,7 +408,7 @@ WAV, 타임라인 JSON, (대화일 때) 화자 이름이 붙은 SRT를 함께 �
 WebM(VP9 アルファ)、ProRes 4444、PNG 連番、プレビュー MP4 で、WAV、タイムライン JSON、(掛け合いでは)話者名付きの
 SRT も書き出します。
 
-- 導入: `claude mcp add rigcast -- npx -y github:4kwang17/rigcast-mcp`(Node 20+、ffmpeg、Chrome が必要)。最初に
+- 導入: `claude mcp add rigcast -- npx -y github:4kwang17/rigcast-mcp`(Node 22+、ffmpeg、Chrome が必要)。最初に
   `npx -y github:4kwang17/rigcast-mcp doctor` を一度実行しておくと、起動タイムアウトを避けられます。
 - ライセンスを気にせず試すなら `make_sample_rig {kind: "psd"}` でサンプルの「キュー」を PSD として書き出してください。
   PSD、PNGTuber、`.livliv` は LivLiv Player(Apache-2.0)で再生され、Spine や Live2D のコードは一切読み込みません。

@@ -9,7 +9,8 @@ rigcast's MIT sample characters. The voices are Raon-Speech-9B (see [Credits](#c
 [`scripts/make-duet-demo.mjs`](../../scripts/make-duet-demo.mjs) makes the call over stdio with the official SDK
 client, then dresses the call's preview MP4: captions from the SRT sidecar the call wrote (with an English gloss), and
 the two-lane strip at the top drawn from the timeline JSON it wrote (each host's lines, the listener's nods as ticks,
-mirrored emotions as dots, and a playhead).
+mirrored emotions as dots, and a playhead). The GIF above is cropped to the captions and the hosts; the strip is in
+hero.mp4.
 
 The call (file paths shortened):
 

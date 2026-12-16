@@ -74,24 +74,25 @@ test('adjacent_turns_bleed_mouth_one_frame: a change of speaker keeps one quiet 
   assert.equal(r.warnings.length, 1);
 });
 
-test('render_dialogue over MCP: two built-in hosts, one transparent clip', { timeout: 300_000 }, async () => {
+test('render_dialogue over MCP: a built-in Spine host and the licence-free Kyu PSD (make_sample_rig kind "psd") in one transparent clip', { timeout: 300_000, skip: process.env.RIGCAST_SKIP_RENDER_TESTS === '1' && 'RIGCAST_SKIP_RENDER_TESTS=1 (needs Chrome and ffmpeg)' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rigcast-duet-'));
   process.env.RIGCAST_CACHE_DIR = join(dir, 'cache'); // built-in hosts are drawn here on first use
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
   const { createServer } = await import('../dist/server.js');
-  const { registerDialogueTool } = await import('../dist/dialogue.js');
-  const server = createServer();
-  registerDialogueTool(server);
+  const server = createServer(); // registers render_dialogue with the other tools
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'rigcast-duet-test', version: '0.0.0' });
   await server.connect(st);
   await client.connect(ct);
   try {
+    const sample = await client.callTool({ name: 'make_sample_rig', arguments: { out_dir: join(dir, 'kyu-psd'), kind: 'psd' } });
+    assert.ok(!sample.isError, sample.content?.[0]?.text);
+    const psd = JSON.parse(sample.content[0].text).model;
     const res = await client.callTool({
       name: 'render_dialogue',
       arguments: {
-        cast: [{ id: 'kyu', model: 'builtin:kyu' }, { id: 'tally', model: 'builtin:tally' }],
+        cast: [{ id: 'kyu', model: 'builtin:kyu' }, { id: 'tally', model: psd }],
         script: { lines: [{ speaker: 'kyu', text: '안녕! 반가워.', duration: 1 }, { speaker: 'tally', text: '헐, 진짜?', duration: 1 }], lead_in: 0.1, tail: 0.3 },
         width: 360, height: 480, formats: ['webm'], out_dir: dir, name: 'duet',
       },
@@ -99,6 +100,7 @@ test('render_dialogue over MCP: two built-in hosts, one transparent clip', { tim
     assert.ok(!res.isError, res.content?.[0]?.text);
     const out = JSON.parse(res.content[0].text);
     assert.equal(res.content[1]?.type, 'image');
+    assert.deepEqual(out.cast.map((c) => c.kind), ['spine', 'livliv']);
     const v = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_streams', '-of', 'json', out.outputs.webm]).toString()).streams[0];
     assert.equal(v.codec_name, 'vp9');
     assert.deepEqual([v.width, v.height], [360, 480]);

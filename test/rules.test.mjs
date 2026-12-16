@@ -80,7 +80,7 @@ test('Spine binary version is read from 3.x and 4.x headers', () => {
   assert.equal(skelBinaryVersion(Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, ...str('4.2.22')])), '4.2.22');
 });
 
-test('Blue Archive-style names map to idle, mouth track and gestures', () => {
+test('memorial-lobby-style Talk_xx_M / Talk_xx_A names map to idle, mouth track and gestures', () => {
   const m = proposeSpineMapping({
     animations: ['Idle_01', 'Talk_01_A', 'Talk_01_M', 'Smile_01'].map((name) => ({ name, duration: 1 })),
     slots: [], bones: [], skins: ['default'],

@@ -5,18 +5,18 @@
 // pass then lays both tiles on a transparent canvas and writes every output. render.ts is used as is.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { extname, join, resolve } from 'node:path';
+import { extname, join } from 'node:path';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { EMOTIONS, type Emotion, type Lang } from './emotion.js';
-import { FFMPEG, run } from './encode.js';
+import { ensureFfmpeg, FFMPEG, run } from './encode.js';
 import { mix, SR, writeWav } from './audio.js';
 import { loadCharacter, renderClip, type Format } from './render.js';
 import { timeScript, type ScriptInput, type ScriptLine, type TimedScript } from './script.js';
 import { loadMapping, type Action, type Mapping } from './mapping.js';
-import { resolveModel } from './model.js';
-import { defaultOutDir } from './paths.js';
+import { resolveCharacter, type ModelKind } from './model.js';
+import { backgroundPath, inputPath, outputPath } from './paths.js';
+import { inputStamps, jobAnswer, startJob, type JobProgress } from './jobs.js';
 import { BUILTIN_HOSTS, isBuiltinHost, resolveBuiltinHost } from './hosts.js';
 import {
   blinkSchedule, dialogueSrt, listenerReactions, REACTION_RULES, seedOf, separateBlinks, spaceTurns,
@@ -109,7 +109,7 @@ export interface PlannedHost {
   name: string;
   side: 'left' | 'right';
   model: string;
-  kind: 'spine' | 'live2d';
+  kind: ModelKind;
   mapping: Mapping;              // what renderClip gets: the host's mapping, its blink turned into a cue we place
   mappingSource: 'given' | 'sidecar' | 'proposed';
   seed: number;
@@ -135,8 +135,9 @@ export interface DialoguePlan {
   warnings: string[];
 }
 
-const expandHome = (p: string) => (p === '~' ? homedir() : p.startsWith('~/') || p.startsWith('~\\') ? join(homedir(), p.slice(2)) : p);
-const absPath = (p: string, base: string) => resolve(base, expandHome(p));
+// Paths follow render_clip's policy (paths.ts): '~' is the home folder, relative paths start at `baseDir` (default the
+// server's working directory), and a missing input names every absolute path tried.
+const inPath = (p: string, what: string, base: string) => inputPath(p, what, { cwd: base });
 
 function nodMotion(map: Mapping, skeletonJson: string | null): string | null {
   const keys = Object.keys(map.motions || {});
@@ -176,8 +177,8 @@ export async function planDialogue(o: DialogueOptions): Promise<DialoguePlan> {
   if (!lines.length) throw new Error('script has no lines');
   lines.forEach((l, i) => { if (!ids.includes(l.speaker)) throw new Error(`line ${i + 1}: speaker "${l.speaker}" is not in the cast (${ids.join(', ')})`); });
   const ts = await timeScript({
-    lines: lines.map((l) => ({
-      text: l.text, audio: l.audio ? absPath(l.audio, base) : undefined, emotion: l.emotion, intensity: l.intensity,
+    lines: lines.map((l, i) => ({
+      text: l.text, audio: l.audio ? inPath(l.audio, `line ${i + 1} audio`, base) : undefined, emotion: l.emotion, intensity: l.intensity,
       motion: l.motion, start: l.start, duration: l.duration,
     })),
     lang: o.script.lang, gap: o.script.gap, lead_in: o.script.lead_in, tail: o.script.tail, trim_silence: o.script.trim_silence,
@@ -209,9 +210,9 @@ export async function planDialogue(o: DialogueOptions): Promise<DialoguePlan> {
   const hosts: PlannedHost[] = [];
   for (let h = 0; h < 2; h++) {
     const c = o.cast[h];
-    const model = isBuiltinHost(c.model) ? await resolveBuiltinHost(c.model) : absPath(c.model, base);
-    const files = resolveModel(model);
-    const given = typeof c.mapping === 'string' ? loadMapping(absPath(c.mapping, base)) : loadMapping(c.mapping ?? null);
+    const model = isBuiltinHost(c.model) ? await resolveBuiltinHost(c.model) : inPath(c.model, `cast "${c.id}" model`, base);
+    const files = resolveCharacter(model);
+    const given = typeof c.mapping === 'string' ? loadMapping(inPath(c.mapping, `cast "${c.id}" mapping`, base)) : loadMapping(c.mapping ?? null);
     const side = given ? null : loadMapping(null, files.mappingPath);
     let mapping = given || side;
     let source: PlannedHost['mappingSource'] = given ? 'given' : 'sidecar';
@@ -224,6 +225,7 @@ export async function planDialogue(o: DialogueOptions): Promise<DialoguePlan> {
     const nod = nodMotion(m, files.kind === 'spine' && !files.binary ? files.skeleton : null);
     if (!nod && o.reactions !== false) warnings.push(`${c.id}: no "nod" motion in its mapping or model, so it listens without nodding (add motions.nod to the mapping)`);
     if (files.kind === 'live2d') warnings.push(`${c.id}: Live2D blinks come from the Cubism framework (seeded); they are not kept apart from the partner's`);
+    if (files.kind === 'livliv') warnings.push(`${c.id}: LivLiv blinks come from the player's idle motion (seeded); they are not kept apart from the partner's`);
     hosts.push({
       id: c.id, name: c.name || c.id, side: sides[h], model, kind: files.kind, mapping: m, mappingSource: source,
       seed: c.seed ?? seedOf(c.id), rect: sides[h] === 'left' ? frame.left : frame.right, nod,
@@ -290,12 +292,18 @@ export async function planDialogue(o: DialogueOptions): Promise<DialoguePlan> {
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.webm', '.mkv', '.m4v', '.avi', '.gif']);
 
-/** A backdrop path that does not exist is an error, not a silent slate. Returns the absolute path (null for colours). */
+/** The preview backdrop as render_clip takes it: "#rrggbb" / "#rgb" (expanded), "checker" ("transparent" gives the
+ *  checkerboard too, as in render_clip), or an image/video path (absolute; a path that does not exist is an error,
+ *  never a silent slate). */
+export function normalizeBackdrop(bg: string | undefined, base: string): string | undefined {
+  if (bg === 'transparent') return 'checker';
+  if (bg && /^#[0-9a-f]{3}$/i.test(bg)) return `#${[...bg.slice(1)].map((c) => c + c).join('')}`;
+  return backgroundPath(bg, { cwd: base });
+}
+
 function checkBackdrop(bg: string | undefined, base: string): string | null {
-  if (!bg || bg === 'checker' || /^#[0-9a-f]{6}$/i.test(bg)) return null;
-  const p = absPath(bg, base);
-  if (!existsSync(p)) throw new Error(`background not found: ${p} (use "#rrggbb", "checker", or an image/video path)`);
-  return p;
+  const b = normalizeBackdrop(bg, base);
+  return !b || b === 'checker' || /^#[0-9a-f]{6}$/i.test(b) ? null : b;
 }
 
 /** Preview backdrop input: '#rrggbb', 'checker', an image (held) or a video (looped). */
@@ -414,11 +422,11 @@ export async function renderDialogue(o: DialogueOptions, hooks: { onProgress?: (
   const base = o.baseDir ?? process.cwd();
   const say = (progress: number, message: string) => hooks.onProgress?.({ progress: Math.max(0, Math.min(1, progress)), message });
   say(0, 'timing the script');
-  checkBackdrop(o.background, base); // fail before anything renders
+  const background = normalizeBackdrop(o.background, base); // fail before anything renders
   const plan = await planDialogue(o);
   const { fps, frames, width: W, height: H } = plan;
   const formats = (o.formats?.length ? o.formats : ['webm', 'preview']) as Format[];
-  const outDir = absPath(o.outDir || defaultOutDir(), base);
+  const outDir = outputPath(o.outDir, { cwd: base });
   mkdirSync(outDir, { recursive: true });
   const name = safeName(o.name || `duet-${stamp()}`);
   const layerDir = join(outDir, `${name}.layers`);
@@ -464,7 +472,7 @@ export async function renderDialogue(o: DialogueOptions, hooks: { onProgress?: (
     if (formats.includes('preview')) outputs.preview = join(outDir, `${name}.preview.mp4`);
     say(0.7, 'compositing');
     await composite({
-      width: W, height: H, fps, frames, audio, background: o.background, baseDir: base, outputs,
+      width: W, height: H, fps, frames, audio, background, baseDir: base, outputs,
       layers: plan.hosts.map((h, i) => ({ dir: dirs[i], x: h.rect.x, y: h.rect.y })),
       onFrame: (n) => say(0.7 + 0.28 * (n / frames), 'compositing'),
     });
@@ -531,7 +539,7 @@ export const dialogueInput = {
   cast: z.array(z.object({
     id: z.string().min(1).max(40).describe('Short id that script lines use as `speaker`, e.g. "kyu".'),
     name: z.string().optional().describe('Speaker label in the SRT captions. Default: the id.'),
-    model: z.string().describe(`A built-in host (${Object.keys(BUILTIN_HOSTS).map((k) => `"builtin:${k}"`).join(' or ')}: MIT sample characters drawn on first use) or, as in render_clip, an absolute path to a Spine skeleton or Live2D .model3.json.`),
+    model: z.string().describe(`A built-in host (${Object.keys(BUILTIN_HOSTS).map((k) => `"builtin:${k}"`).join(' or ')}: MIT sample characters drawn on first use, played through the Spine runtime) or any character render_clip takes: a Spine skeleton, a .livliv package or folder, a layered .psd, a PNGTuber set, or (experimental) a Live2D .model3.json. Absolute or '~/...' paths are safest. The two hosts may be of different kinds.`),
     mapping: z.union([z.string(), z.record(z.string(), z.any())]).optional().describe('Mapping JSON path or inline object, as in render_clip. Default: the sidecar next to the model, else auto-detected.'),
     seed: z.number().int().optional().describe('Blink rhythm seed. Default: a hash of the id, so the two hosts differ.'),
     side: z.enum(['left', 'right']).optional().describe('Which side of the frame. Default: first host left, second right.'),
@@ -566,8 +574,8 @@ export const dialogueInput = {
   height: z.number().int().optional().describe('Custom canvas height (even).'),
   reactions: z.boolean().optional().describe('Rule-based listener reactions (default true). false: the listener only idles and blinks.'),
   formats: z.array(z.enum(['webm', 'mov', 'png', 'preview'])).optional().describe('Default ["webm", "preview"]. webm = VP9 alpha, mov = ProRes 4444 alpha, png = RGBA sequence, preview = H.264 over `background`.'),
-  background: z.string().optional().describe('Preview backdrop: "#rrggbb", "checker", or an image/video path (videos loop; their audio is not used). Default dark slate.'),
-  out_dir: z.string().optional().describe('Output folder. Default $RIGCAST_OUT_DIR or ~/rigcast-renders.'),
+  background: z.string().optional().describe('Preview backdrop: "#rrggbb", "checker" ("transparent" also gives the checkerboard), or an image/video path (videos loop; their audio is not used). A path that does not exist is an error. Default dark slate.'),
+  out_dir: z.string().optional().describe('Output folder (\'~/...\' works). Default $RIGCAST_OUT_DIR or ~/rigcast-renders. A relative folder goes under the server\'s working directory, or under the default folder when that directory is \'/\' or read-only.'),
   name: z.string().optional().describe('Base file name. Default duet-<timestamp>.'),
   fps: z.number().int().min(1).max(60).optional().describe('Frames per second. Default 30.'),
   keep_layers: z.boolean().optional().describe('Keep the per-host PNG tiles (<name>.layers/). Default false.'),
@@ -589,29 +597,49 @@ export const DIALOGUE_DESCRIPTION = 'Renders a scripted two-host dialogue (bante
   + 'The listener\'s lip-sync mouth stays shut (an expression\'s own mouth shape, e.g. surprised, still shows), the two hosts never overlap on screen, and their blink onsets are kept at least 6 frames apart. '
   + 'Override any reaction per line with `reaction`, or pass your own `emotion`/`intensity`/`motion` per line. '
   + 'Try it with no files: cast [{id:"kyu", model:"builtin:kyu"}, {id:"tally", model:"builtin:tally"}]. '
-  + 'Deterministic on a given machine: the same call gives the same frames. Outputs: webm/mov/png/preview of the whole canvas, one mixed WAV, a speaker-labelled SRT, '
-  + 'and a timeline JSON (line times, speaker, every generated reaction and blink). The hosts render one after the other at tile size, then one ffmpeg pass composites them: on a 14 s 1080x1920 test this took about 1.15x the time of a single-host render_clip of the same size, with a lower peak memory.';
+  + 'Deterministic on a given machine and GL backend: the same call gave the same frames. Outputs: webm/mov/png/preview of the whole canvas, one mixed WAV, a speaker-labelled SRT, '
+  + 'and a timeline JSON (line times, speaker, every generated reaction and blink). The hosts render one after the other at tile size, then one ffmpeg pass composites them: on a 14 s 1080x1920 test this took about 1.15x the time of a single-host render_clip of the same size, with a lower peak memory. '
+  + 'Like render_clip it runs as a job: if it is not finished after `wait_s` seconds it answers {status: "running", job_id}; then call render_status.';
 
-/** Registers render_dialogue on a server. */
+/** Every input file a dialogue reads (absolute; built-in hosts and colours left out). Missing files fail here. */
+function dialogueInputs(o: DialogueOptions): { models: string[]; files: string[] } {
+  const base = o.baseDir ?? process.cwd();
+  const models: string[] = [], files: string[] = [];
+  for (const c of o.cast || []) {
+    if (!isBuiltinHost(c.model)) models.push(inPath(c.model, `cast "${c.id}" model`, base));
+    if (typeof c.mapping === 'string') files.push(inPath(c.mapping, `cast "${c.id}" mapping`, base));
+  }
+  (o.script?.lines || []).forEach((l, i) => { if (l.audio) files.push(inPath(l.audio, `line ${i + 1} audio`, base)); });
+  const bg = checkBackdrop(o.background, base);
+  if (bg) files.push(bg);
+  return { models, files: [...models, ...files] };
+}
+
+const outputsExist = (r: any) => Object.values(r?.outputs ?? {}).every((p) => typeof p === 'string' && existsSync(p));
+
+/** Registers render_dialogue on a server. It runs as a job (jobs.ts), like render_clip: a call that is not finished
+ *  after `wait_s` answers {status: "running", job_id}, render_status waits for it, and an identical retry attaches. */
 export function registerDialogueTool(server: McpServer): void {
   server.registerTool('render_dialogue', {
     title: 'Render a two-host dialogue',
     description: DIALOGUE_DESCRIPTION,
-    inputSchema: dialogueInput,
+    inputSchema: {
+      ...dialogueInput,
+      wait_s: z.number().min(0).max(600).optional().describe('Seconds to wait for the render before answering with {status: "running", job_id} (then call render_status). Default 45, max 600. The render continues either way.'),
+    },
   }, async (a, extra) => {
-    const token = extra?._meta?.progressToken;
-    let last = 0;
-    const onProgress = token === undefined ? undefined : (p: DialogueProgress) => {
-      const now = Date.now();
-      if (now - last < 2000 && p.progress < 1) return;
-      last = now;
-      extra.sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: p.progress, total: 1, message: p.message } }).catch(() => {});
-    };
     try {
-      const r = await renderDialogue(dialogueOptions(a as DialogueArgs), { onProgress });
-      const content: any[] = [{ type: 'text', text: JSON.stringify(r, null, 2) }];
-      if (r.thumbnail) content.push({ type: 'image', data: readFileSync(r.thumbnail).toString('base64'), mimeType: 'image/png' });
-      return { content };
+      await ensureFfmpeg();
+      const opts = dialogueOptions(a as DialogueArgs);
+      const { models, files } = dialogueInputs(opts);
+      const stamps = (models.length ? models : ['']).map((m) => inputStamps(files, m));
+      const { job } = startJob('render_dialogue', { ...opts, cwd: process.cwd(), stamps }, (onProgress) => renderDialogue(opts, {
+        onProgress: (p) => onProgress({ stage: p.message, done: Math.round(p.progress * 1000), total: 1000 } satisfies JobProgress),
+      }), { reusable: outputsExist });
+      const answer: { content: any[]; isError?: boolean } = await jobAnswer(job, a.wait_s ?? 45, extra);
+      const thumb = job.status === 'done' ? (job.result as any)?.thumbnail : null;
+      if (thumb && existsSync(thumb)) answer.content.push({ type: 'image', data: readFileSync(thumb).toString('base64'), mimeType: 'image/png' });
+      return answer;
     } catch (e) {
       return { isError: true, content: [{ type: 'text', text: `rigcast error: ${(e as Error)?.message || e}` }] };
     }

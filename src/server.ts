@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -8,10 +8,12 @@ import { PRESETS } from './presets.js';
 import { inspectModel, renderClip, renderStill, buildTimeline } from './render.js';
 import { timeScript } from './script.js';
 import { loadMapping, emotionAction, type Mapping } from './mapping.js';
-import { resolveModel } from './model.js';
+import { resolveCharacter } from './model.js';
 import { makeSampleRig } from './mascot.js';
+import { makeKyuPsd } from './livliv.js';
+import { registerDialogueTool } from './dialogue.js';
 import { SPINE_RUNTIMES } from './runtimes.js';
-import { PKG_ROOT, backgroundPath, inputPath, outputPath, resolveScriptPaths } from './paths.js';
+import { PKG_ROOT, backgroundPath, cacheDir, inputPath, outputPath, resolveScriptPaths } from './paths.js';
 import { classifyBackground, ensureFfmpeg } from './encode.js';
 import { getJob, inputStamps, jobAnswer, startJob } from './jobs.js';
 
@@ -25,7 +27,7 @@ const lineSchema = z.object({
   duration: z.number().positive().optional().describe('Seconds for a line without audio. Default: estimated from the text.'),
   emotion: emotionEnum.optional().describe('Your own emotion call for this line. Wins over the built-in KR/JP/EN lexicon.'),
   intensity: z.number().min(0).max(1).optional().describe('0..1 strength of the emotion (Spine: mix alpha of the emotion animation).'),
-  motion: z.string().optional().describe('A gesture to play when the line starts: a key from the mapping\'s "motions", a raw Spine animation name, or a Live2D "Group" / "Group:index".'),
+  motion: z.string().optional().describe('A gesture to play when the line starts: a key from the mapping\'s "motions", a raw Spine animation name, a Live2D "Group" / "Group:index", or for LivLiv / PSD / PNGTuber characters one of nod, shake, tilt, hop, shy.'),
   expression: z.string().optional().describe('Raw override: Spine animation or Live2D expression name to show instead of the emotion mapping.'),
 });
 const scriptSchema = z.object({
@@ -52,7 +54,7 @@ const placementSchema = z.object({
 }).describe('Override the preset placement.');
 
 const modelArgs = {
-  model: z.string().describe('Path to a Spine skeleton (.skel / .skel.bytes / .json, atlas next to it) or a Live2D .model3.json / .moc3 (experimental: Cubism 4 framework via pixi-live2d-display, not render-tested), or a folder holding one. Absolute or \'~/...\' paths are safest; relative paths resolve against the server\'s working directory.'),
+  model: z.string().describe('Path to the character, or a folder holding one: a Spine skeleton (.skel / .skel.bytes / .json, atlas next to it; Spine 3.8-4.3); a LivLiv package (.livliv) or its unpacked folder; a layered .psd; a PNGTuber set (a folder, or one of its pictures, with *closed.png and *open.png, optional *blink*.png); or a Live2D .model3.json / .moc3 (experimental: Cubism 4 framework via pixi-live2d-display, not render-tested). LivLiv packages, PSDs and PNGTuber sets play through @livliv-dev/player (Apache-2.0) with no Spine or Live2D code. Absolute or \'~/...\' paths are safest; relative paths resolve against the server\'s working directory.'),
   atlas: z.string().optional().describe('Spine .atlas path if it is not next to the skeleton with the same name.'),
   mapping: z.union([z.string(), z.record(z.string(), z.any())]).optional().describe('Mapping JSON path or inline object (see inspect_model\'s proposed_mapping). Default: <model>.rigcast.json next to the model, else auto-detected.'),
   preset: z.enum(Object.keys(PRESETS) as [string, ...string[]]).optional().describe('Canvas + placement preset (see list_presets). Default shorts-bust.'),
@@ -92,7 +94,7 @@ export function createServer(): McpServer {
 
   server.registerTool('list_presets', {
     title: 'List presets',
-    description: 'Lists canvas/placement presets, output formats, emotion labels, supported Spine versions and the mapping file format. Call this first if you are unsure what to pass to render_clip.',
+    description: 'Lists canvas/placement presets, output formats, emotion labels, supported character formats (Spine versions, LivLiv / PSD / PNGTuber, experimental Live2D) and the mapping file format. Call this first if you are unsure what to pass to render_clip or render_dialogue.',
     inputSchema: {},
   }, async () => ({
     content: [text({
@@ -106,12 +108,15 @@ export function createServer(): McpServer {
       emotions: EMOTIONS,
       spine_versions: Object.fromEntries(Object.entries(SPINE_RUNTIMES).map(([k, v]) => [k, v.source])),
       live2d: 'experimental: Cubism 4 framework via pixi-live2d-display, not render-tested. Needs Live2D Cubism Core, which the user fetches after accepting its license.',
+      livliv: 'LivLiv packages (.livliv or folder), layered PSDs and PNGTuber sets through @livliv-dev/player 0.7.2 (Apache-2.0); no Spine or Live2D code is loaded. Emotions map to LivLiv expression ids (happy -> smile/laugh, embarrassed -> shy, angry -> angry/puffed, sad, surprised); a missing id is named in a warning. A PSD import creates smile, laugh, shy, starry_eyes and puffed only.',
+      dialogue_layouts: 'render_dialogue: duo-shorts (1080x1920) and duo-wide (1920x1080), two hosts that never overlap.',
       mapping_format: {
         idle: 'Spine animation looped on track 0',
         emotions: '{ happy: {animation, track?, loop?, mix?, alpha?} | {expression, motion?: {group, index}} , ... }',
         motions: '{ name: action } gestures a line can request with `motion`',
         mouth: '{mode:"parameter", openParam, formParam?} | {mode:"attachment", slot, half?, open?, closed?, vowels?:{a,i,u,e,o}} | {mode:"animation", animation, track?, style:"alpha"|"scrub"} | {mode:"bone", bone, property, min, max}',
         blink: '{animation, track?, interval?: [min, max] seconds}',
+        livliv: '{kind:"livliv", emotions:{happy:{expression:"smile"}, ...}, motions:{nod:{motion:{group:"nod", index:0}}}, mouth:{mode:"parameter", openParam:"mouthOpen", formParam:"vowel"}}; saved as <file>.rigcast.json (the whole file name, e.g. hero.psd.rigcast.json)',
         other: 'skin, pma, hideSlots[], frame {x,y,width,height}, defaultMix',
       },
     })],
@@ -119,20 +124,21 @@ export function createServer(): McpServer {
 
   server.registerTool('inspect_model', {
     title: 'Inspect a character model',
-    description: 'Loads a Spine or Live2D model in headless Chromium and reports what it has (Spine: version, animations, skins, slots with attachments, bones, premultiplied alpha; Live2D: parameters, expressions, motion groups), plus a proposed mapping (idle, emotion→animation/expression, mouth control, blink, gestures) guessed from names such as idle/talk/smile/angry/sad/surprise/mouth and Blue Archive-style Talk_01_M / Talk_01_A. Review the proposal, fix it, and pass it as `mapping` (or save it with save_mapping). Returns a small thumbnail of the idle pose over a checkerboard.',
+    description: 'Loads a character in headless Chromium and reports what it has (Spine: version, animations, skins, slots with attachments, bones, premultiplied alpha; LivLiv / PSD / PNGTuber: expressions, license, author, watermark, and which expressions hide the talking mouth; Live2D: parameters, expressions, motion groups), plus a proposed mapping (idle, emotion→animation/expression, mouth control, blink, gestures) guessed from names such as idle/talk/smile/angry/sad/surprise/mouth and memorial-lobby-style Talk_xx_M / Talk_xx_A tracks (that naming heuristic is tested on synthetic names only), or from LivLiv\'s standard expression ids. Review the proposal, fix it, and pass it as `mapping` (or save it with save_mapping). Returns a small thumbnail of the idle pose over a checkerboard.',
     inputSchema: {
       model: modelArgs.model,
       atlas: modelArgs.atlas,
       mapping: modelArgs.mapping,
       save_mapping: z.union([z.boolean(), z.string()]).optional().describe('true: write the proposed mapping to <model>.rigcast.json next to the model; a string: write it to that path.'),
       thumbnail: z.boolean().optional().describe('Include a thumbnail image (default true).'),
+      out_dir: z.string().optional().describe('Folder for the thumbnail PNG (\'~/...\' works). Default $RIGCAST_OUT_DIR or ~/rigcast-renders.'),
     },
   }, async (a) => {
     try {
       if (a.thumbnail !== false) await ensureFfmpeg();
       const saveMapping = typeof a.save_mapping === 'string' ? outputPath(a.save_mapping) : a.save_mapping;
       if (typeof saveMapping === 'string') mkdirSync(dirname(saveMapping), { recursive: true });
-      const r = await inspectModel({ ...modelPaths(a), saveMapping, thumbnail: a.thumbnail });
+      const r = await inspectModel({ ...modelPaths(a), saveMapping, thumbnail: a.thumbnail, outDir: outputPath(a.out_dir) });
       const content: any[] = [text(r)];
       if (r.thumbnail) content.push(image(r.thumbnail));
       return { content };
@@ -153,10 +159,10 @@ export function createServer(): McpServer {
       if (script.audio || script.lines?.some((l) => l.audio)) await ensureFfmpeg();
       const ts = await timeScript(script as any);
       let mapping: Mapping | null = null;
-      let kind: 'spine' | 'live2d' | null = null;
+      let kind: ReturnType<typeof resolveCharacter>['kind'] | null = null;
       if (a.model) {
         const mp = modelPaths({ model: a.model, mapping: a.mapping });
-        const f = resolveModel(mp.model);
+        const f = resolveCharacter(mp.model);
         kind = f.kind;
         mapping = loadMapping(mp.mapping ?? null, f.mappingPath);
       }
@@ -180,7 +186,7 @@ export function createServer(): McpServer {
 
   server.registerTool('render_clip', {
     title: 'Render a talking character clip',
-    description: 'Renders the character performing a script into transparent video: emotion → animation/expression switching, gestures, blinking, and lip sync from each line\'s voice audio (RMS envelope with attack/release; vowel shapes from LPC formants with the line text\'s vowel shares, or from spectral bands without text) or, without audio, from the text\'s syllables. Rendering is offline (the animation clock is stepped per frame); Spine renders gave identical frames across runs, Live2D is experimental and not render-tested. Outputs (pick with `formats`): webm (VP9 alpha), mov (ProRes 4444 alpha), png sequence, preview mp4 over a background; plus the mixed WAV and a timeline JSON (line times, emotions, cues) for captions. Returns file paths and timing. Typical cost: a few seconds of wall time per second of 1080x1920 video. Long renders keep running in the background: if the render is not finished after `wait_s` seconds this returns {status: "running", job_id, progress, eta_s, planned_outputs}; then call render_status with the job_id. An identical call (same arguments, unchanged input files) attaches to the running or finished job instead of rendering twice. One render runs at a time; later ones wait with stage "queued".',
+    description: 'Renders the character performing a script into transparent video: emotion → animation/expression switching, gestures, blinking, and lip sync from each line\'s voice audio (RMS envelope with attack/release; vowel shapes from LPC formants with the line text\'s vowel shares, or from spectral bands without text) or, without audio, from the text\'s syllables. Rendering is offline (the animation clock is stepped per frame); Spine and LivLiv / PSD / PNGTuber renders gave identical frames across runs on the same machine and GL backend; Live2D is experimental and not render-tested. Outputs (pick with `formats`): webm (VP9 alpha), mov (ProRes 4444 alpha), png sequence, preview mp4 over a background; plus the mixed WAV and a timeline JSON (line times, emotions, cues) for captions. Returns file paths and timing. Typical cost: a few seconds of wall time per second of 1080x1920 video. Long renders keep running in the background: if the render is not finished after `wait_s` seconds this returns {status: "running", job_id, progress, eta_s, planned_outputs}; then call render_status with the job_id. An identical call (same arguments, unchanged input files) attaches to the running or finished job instead of rendering twice. One render runs at a time; later ones wait with stage "queued".',
     inputSchema: {
       ...modelArgs,
       script: scriptSchema,
@@ -215,9 +221,9 @@ export function createServer(): McpServer {
 
   server.registerTool('render_status', {
     title: 'Wait for a render job',
-    description: 'Waits up to `wait_s` seconds for a render_clip job that answered {status: "running", job_id} and returns the same result render_clip returns when it finishes (output paths, frames, lines, timing), or {status: "running", ...} again with progress and eta_s. Jobs run in the server process: they keep going when a request times out, stay available for 30 minutes after finishing, and are lost if the server restarts.',
+    description: 'Waits up to `wait_s` seconds for a render_clip or render_dialogue job that answered {status: "running", job_id} and returns the same result that tool returns when it finishes (output paths, frames, lines, timing), or {status: "running", ...} again with progress and eta_s. Jobs run in the server process: they keep going when a request times out, stay available for 30 minutes after finishing, and are lost if the server restarts.',
     inputSchema: {
-      job_id: z.string().describe('The job_id from a render_clip answer with status "running".'),
+      job_id: z.string().describe('The job_id from a render_clip or render_dialogue answer with status "running".'),
       wait_s: waitArg.describe('Seconds to wait before answering "running" again. Default 45, max 600.'),
     },
   }, async (a, extra) => {
@@ -256,17 +262,28 @@ export function createServer(): McpServer {
   });
 
   server.registerTool('make_sample_rig', {
-    title: 'Create the sample mascot rig',
-    description: 'Writes "Kyu", rigcast\'s own original mascot (Spine 4.2 JSON + atlas + PNG, MIT licensed, drawn procedurally), with a ready mapping file: idle, talk, happy, sad, angry, surprised, embarrassed, thinking, blink, nod, wave, and per-vowel mouth attachments. Use it to try rigcast without any third-party model.',
+    title: 'Create the sample mascot',
+    description: 'Writes "Kyu", rigcast\'s own original mascot (MIT licensed, drawn procedurally), to try rigcast without any third-party model. kind "spine" (default): a Spine 4.2 JSON + atlas + PNG with a ready mapping file (idle, talk, happy, sad, angry, surprised, embarrassed, thinking, blink, nod, wave, per-vowel mouth attachments); rendering it loads Esoteric\'s Spine runtime, whose license asks each user to hold a Spine Editor license. kind "psd": the same character as a 26-layer PSD, played by @livliv-dev/player (Apache-2.0) with no Spine or Live2D code: the licence-free route. The PSD shows happy, embarrassed, neutral and thinking; sad, angry and surprised are not created by the PSD importer, so those lines fall back (a warning names them).',
     inputSchema: {
-      out_dir: z.string().describe('Folder to write kyu.json, kyu.atlas, kyu.png and kyu.rigcast.json into (\'~/...\' works). A relative folder goes under the server\'s working directory, or under ~/rigcast-renders when that directory is \'/\' or read-only.'),
+      out_dir: z.string().describe('Folder to write the sample into (\'~/...\' works). spine: kyu.json, kyu.atlas, kyu.png, kyu.rigcast.json. psd: kyu.psd and LICENSE-kyu.txt. A relative folder goes under the server\'s working directory, or under ~/rigcast-renders when that directory is \'/\' or read-only.'),
+      kind: z.enum(['spine', 'psd']).optional().describe('"spine" (default) or "psd" (licence-free route, see above).'),
     },
   }, async (a) => {
     try {
       await ensureFfmpeg();
-      return { content: [text(await makeSampleRig(outputPath(a.out_dir)))] };
+      const dir = outputPath(a.out_dir);
+      if (a.kind !== 'psd') return { content: [text(await makeSampleRig(dir))] };
+      // the PSD is cut from the Spine rig's atlas, so the rig is drawn into a private folder first and then removed
+      const tmp = mkdtempSync(join(cacheDir('tmp'), 'kyu-'));
+      try {
+        await makeSampleRig(tmp);
+        const r = await makeKyuPsd(tmp, join(dir, 'kyu.psd'));
+        return { content: [text({ ...r, model: r.psd, note: 'Pass the psd path as `model`. The first render imports it once into a cached LivLiv package (about 1 s); a mapping is proposed from its expressions, or save one with inspect_model (kyu.psd.rigcast.json).' })] };
+      } finally { rmSync(tmp, { recursive: true, force: true }); }
     } catch (e) { return fail(e); }
   });
+
+  registerDialogueTool(server);
 
   return server;
 }

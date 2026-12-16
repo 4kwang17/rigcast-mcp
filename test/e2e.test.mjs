@@ -11,19 +11,25 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const NO_RENDER = process.env.RIGCAST_SKIP_RENDER_TESTS === '1' && 'RIGCAST_SKIP_RENDER_TESTS=1 (needs Chrome and ffmpeg)';
 
-test('stdio server: list tools, make the sample rig, render a transparent clip', { timeout: 240_000 }, async () => {
+test('stdio server: list tools, make the sample rig, render a transparent clip', { timeout: 240_000, skip: NO_RENDER }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rigcast-e2e-'));
   const client = new Client({ name: 'rigcast-e2e', version: '0.0.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'dist', 'cli.js')], stderr: 'ignore' }));
   try {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name);
-    for (const n of ['analyze_script', 'inspect_model', 'list_presets', 'make_sample_rig', 'render_clip', 'render_still']) assert.ok(names.includes(n), n);
+    for (const n of ['analyze_script', 'inspect_model', 'list_presets', 'make_sample_rig', 'render_clip', 'render_still', 'render_status', 'render_dialogue']) assert.ok(names.includes(n), n);
 
     const rig = await client.callTool({ name: 'make_sample_rig', arguments: { out_dir: join(dir, 'kyu') } });
     assert.ok(!rig.isError, rig.content?.[0]?.text);
     const model = JSON.parse(rig.content[0].text).skeleton;
+
+    // inspect_model_ignored_out_dir: the thumbnail used to go to ~/rigcast-renders whatever out_dir said
+    const ins = await client.callTool({ name: 'inspect_model', arguments: { model, out_dir: join(dir, 'inspect') } });
+    assert.ok(!ins.isError, ins.content?.[0]?.text);
+    assert.ok(JSON.parse(ins.content[0].text).thumbnail.startsWith(join(dir, 'inspect')));
 
     const res = await client.callTool({
       name: 'render_clip',

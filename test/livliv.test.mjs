@@ -15,6 +15,7 @@ import { proposeLivLivMapping } from '../dist/livliv.js';
 import { resolveCharacter } from '../dist/model.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const NO_RENDER = process.env.RIGCAST_SKIP_RENDER_TESTS === '1' && 'RIGCAST_SKIP_RENDER_TESTS=1 (needs Chrome and ffmpeg)';
 
 test('LivLiv mapping: rigcast emotions go to the standard expression ids, a missing id is named, an expression drawn with a still mouth is passed over', () => {
   const { mapping, warnings } = proposeLivLivMapping(['smile', 'shy', 'angry', 'sad', 'x_wink']);
@@ -125,7 +126,7 @@ function syntheticPsd(file) {
   writeFileSync(file, writePsdBuffer({ width: W, height: H, children }, { noBackground: true }));
 }
 
-test('stdio server: render_clip plays a layered PSD (imported once, cached) as a transparent clip; a Spine mapping passed for it is set aside', { timeout: 240_000 }, async () => {
+test('stdio server: render_clip plays a layered PSD (imported once, cached) as a transparent clip; a Spine mapping passed for it is set aside', { timeout: 240_000, skip: NO_RENDER }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rigcast-livliv-'));
   const client = new Client({ name: 'rigcast-livliv-test', version: '0.0.0' });
   await client.connect(new StdioClientTransport({

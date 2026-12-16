@@ -17,6 +17,7 @@ import { timeScript } from '../dist/script.js';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const kyu = join(root, 'examples', 'kyu', 'kyu.json');
 const posix = process.platform !== 'win32';
+const NO_RENDER = process.env.RIGCAST_SKIP_RENDER_TESTS === '1' && 'RIGCAST_SKIP_RENDER_TESTS=1 (needs Chrome and ffmpeg)';
 
 async function server({ cwd, env } = {}) {
   const client = new Client({ name: 'rigcast-first-try', version: '0.0.0' });
@@ -58,7 +59,7 @@ test('missing_ffmpeg_fails_fast', { timeout: 60_000 }, async () => {
   } finally { await c2.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('tilde_path_written_to_cwd', { timeout: 120_000, skip: !posix && 'needs a POSIX root cwd' }, async () => {
+test('tilde_path_written_to_cwd', { timeout: 120_000, skip: (!posix && 'needs a POSIX root cwd') || NO_RENDER }, async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'rigcast-home-')));
   // server started in '/', as desktop hosts do; RIGCAST_OUT_DIR arrives with a literal '~' (no shell in between)
   const c = await server({ cwd: '/', env: { HOME: home, RIGCAST_OUT_DIR: '~/renders' } });
@@ -82,7 +83,7 @@ test('tilde_path_written_to_cwd', { timeout: 120_000, skip: !posix && 'needs a P
   rmSync(home, { recursive: true, force: true });
 });
 
-test('video_background_crashes_preview', { timeout: 120_000 }, async () => {
+test('video_background_crashes_preview', { timeout: 120_000, skip: NO_RENDER }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rigcast-bg-'));
   const bg = join(dir, 'bg.mp4');
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=25:d=0.6', '-f', 'lavfi', '-i', 'sine=f=440:d=0.6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', bg]);
@@ -100,7 +101,7 @@ test('video_background_crashes_preview', { timeout: 120_000 }, async () => {
   } finally { await c.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('sdk_default_timeout_kills_long_render', { timeout: 180_000 }, async () => {
+test('sdk_default_timeout_kills_long_render', { timeout: 180_000, skip: NO_RENDER }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rigcast-job-'));
   const c = await server();
   try {
@@ -117,7 +118,7 @@ test('sdk_default_timeout_kills_long_render', { timeout: 180_000 }, async () => 
   } finally { await c.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('retry_after_timeout_attaches', { timeout: 180_000 }, async () => {
+test('retry_after_timeout_attaches', { timeout: 180_000, skip: NO_RENDER }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rigcast-retry-'));
   const c = await server();
   try {

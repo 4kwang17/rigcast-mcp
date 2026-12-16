@@ -202,6 +202,9 @@ class LivLivCharacter {
     this.expressionIds = new Set(exprs.map((e) => e.id));
     const kind = m.meta ? (m.meta.watermark?.kind ?? 'none') : m.watermark === 'LivLiv' ? 'livliv' : m.watermark ? 'text' : 'none';
     this.mark = { kind, text: kind === 'text' ? String(m.watermark ?? m.meta?.watermark?.text ?? '') : null, center: m.meta?.watermark?.center !== false };
+    // expressions the model draws with no talking mouth: a role "mouth" layer hidden while they show (LivLiv's PSD
+    // importer does this for a smile mouth), so the lip sync stops while one is on
+    const mouthHiddenBy = [...new Set(m.layers.filter((l) => l.role === 'mouth' && l.hide).flatMap((l) => Object.keys(l.hide)))];
     const feel = p.tuning || {};
     this.director = new Director(p.params, p.expr, {
       blinkRate: finite(feel.blink, 1) >= 0 ? finite(feel.blink, 1) : 1,
@@ -219,6 +222,7 @@ class LivLivCharacter {
       watermark: { kind, ...(this.mark.text ? { text: this.mark.text } : {}), ...(kind === 'livliv' ? { center: this.mark.center } : {}) },
       license: m.meta?.license ?? null,
       author: m.meta?.author ?? null,
+      mouthHiddenBy,
       parts: p.parts,
       toggles: (p.toggles || []).map((t) => t.id),
     };

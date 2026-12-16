@@ -1,7 +1,7 @@
 {
   "name": "rigcast-mcp",
   "version": "0.1.0",
-  "description": "MCP server that renders Spine / Live2D characters as transparent talking-host video (WebM alpha, ProRes 4444, PNG) from a script, with emotion switching and lip sync.",
+  "description": "MCP server that renders Spine / Live2D characters, layered PSDs, PNGTuber sets and LivLiv packages as transparent talking-host video (WebM alpha, ProRes 4444, PNG) from a script, with emotion switching and lip sync.",
   "type": "module",
   "license": "MIT",
   "author": "Kwanghee Choi",
@@ -31,6 +31,9 @@
     "mcp",
     "spine",
     "live2d",
+    "psd",
+    "pngtuber",
+    "livliv",
     "vtuber",
     "shorts",
     "alpha-video",

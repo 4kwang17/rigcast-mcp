@@ -107,7 +107,13 @@ function commonRoot(a: string, b: string): string {
 }
 
 function sidecar(file: string): string {
-  return file.replace(/\.(model3\.json|skel\.bytes|skel|json|bytes|livliv|zip|psd)$/i, '') + '.rigcast.json';
+  return file.replace(/\.(model3\.json|skel\.bytes|skel|json|bytes)$/i, '') + '.rigcast.json';
+}
+
+/** A package's or PSD's mapping file keeps the whole file name ("hero.psd.rigcast.json"): artists often keep hero.psd
+ *  beside the hero.json / hero.atlas exported from it, and that Spine export's mapping is "hero.rigcast.json". */
+function packageSidecar(file: string): string {
+  return `${file}.rigcast.json`;
 }
 
 /** Resolve a Spine / Live2D model path (file or folder). A LivLiv package, layered PSD or PNGTuber set is refused with a
@@ -303,9 +309,9 @@ function livlivFile(p: string): LivLivModelFiles | null {
   const b = head(p, 16);
   if (isZip(b)) {
     const man = livlivManifest(zipModelJson(p));
-    return man ? { kind: 'livliv', source: 'package', file: p, root: dirname(p), manifest: man, mappingPath: sidecar(p) } : null;
+    return man ? { kind: 'livliv', source: 'package', file: p, root: dirname(p), manifest: man, mappingPath: packageSidecar(p) } : null;
   }
-  if (isPsd(b)) return { kind: 'livliv', source: 'psd', file: p, root: dirname(p), mappingPath: sidecar(p) };
+  if (isPsd(b)) return { kind: 'livliv', source: 'psd', file: p, root: dirname(p), mappingPath: packageSidecar(p) };
   if (isPicture(b) && pngSlot(basename(p))) return pngtuberIn(dirname(p));
   return null;
 }

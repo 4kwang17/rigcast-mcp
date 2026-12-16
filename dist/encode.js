@@ -1,26 +1,125 @@
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { accessSync, constants, existsSync, mkdirSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 export const FFMPEG = process.env.RIGCAST_FFMPEG || 'ffmpeg';
 export const FFPROBE = process.env.RIGCAST_FFPROBE || 'ffprobe';
-function bgInput(bg, w, h, fps) {
-    if (bg && !bg.startsWith('#') && bg !== 'checker' && existsSync(bg)) {
-        return { args: ['-loop', '1', '-framerate', String(fps), '-i', bg], filter: `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,format=rgba` };
+/** One line on how to get ffmpeg, current OS first. */
+export function ffmpegInstallHint(platform = process.platform) {
+    const hints = {
+        darwin: 'macOS: brew install ffmpeg',
+        win32: 'Windows: winget install --id Gyan.FFmpeg -e (then restart the MCP client so it sees the new PATH)',
+        linux: 'Debian/Ubuntu: sudo apt install ffmpeg (Fedora: sudo dnf install ffmpeg, Arch: sudo pacman -S ffmpeg)',
+    };
+    const order = [platform, ...Object.keys(hints).filter((k) => k !== platform)].filter((k) => hints[k]);
+    return `Install it - ${order.map((k) => hints[k]).join('; ')} - or set RIGCAST_FFMPEG to the full path of the ffmpeg binary.`;
+}
+/** The error for a tool binary that cannot be started (ENOENT / EACCES), with install hints for ffmpeg and ffprobe. */
+function startError(cmd, e) {
+    if (cmd === FFMPEG || cmd === FFPROBE) {
+        const what = cmd === FFPROBE ? 'ffprobe' : 'ffmpeg';
+        return new Error(`${what} could not be started ("${cmd}": ${e.code || e.message}). rigcast needs ffmpeg to read audio and encode video. ${ffmpegInstallHint()}`);
     }
-    if (bg === 'checker') {
+    return e;
+}
+let checked = null;
+/**
+ * Checks once per process that ffmpeg starts and answers `-version` (rigcast needs no ffprobe at run time). Call it
+ * before launching Chrome so a missing ffmpeg fails in milliseconds with install hints. Only success is cached:
+ * after installing ffmpeg the next call checks again. Resolves to ffmpeg's version line.
+ */
+export function ensureFfmpeg(timeoutMs = 15000) {
+    if (!checked) {
+        checked = new Promise((ok, fail) => {
+            const p = spawn(FFMPEG, ['-hide_banner', '-version'], { stdio: ['ignore', 'pipe', 'pipe'] });
+            let out = '';
+            const timer = setTimeout(() => { p.kill('SIGKILL'); fail(new Error(`"${FFMPEG} -version" did not answer within ${timeoutMs / 1000} s. ${ffmpegInstallHint()}`)); }, timeoutMs);
+            p.stdout.on('data', (d) => { out += d; });
+            p.on('error', (e) => { clearTimeout(timer); fail(startError(FFMPEG, e)); });
+            p.on('close', (code) => {
+                clearTimeout(timer);
+                if (code === 0)
+                    ok(out.split('\n')[0].trim());
+                else
+                    fail(new Error(`"${FFMPEG} -version" exited ${code}. ${ffmpegInstallHint()}`));
+            });
+        });
+        checked.catch(() => { checked = null; });
+    }
+    return checked;
+}
+export const DEFAULT_BACKGROUND = '0x1d2230';
+const bgCache = new Map();
+/**
+ * Reads a background argument: '#rrggbb' / '#rgb', 'checker', 'transparent', or a file. Files must exist, be readable
+ * and be something ffmpeg can decode. A still image is repeated; a GIF or video loops (-stream_loop -1) and is cut
+ * to the clip's length, without its audio. Throws naming the absolute path instead of falling back to the default
+ * colour.
+ */
+export function classifyBackground(bg) {
+    if (!bg)
+        return { kind: 'color', color: DEFAULT_BACKGROUND };
+    if (bg === 'checker')
+        return { kind: 'checker' };
+    if (bg === 'transparent')
+        return { kind: 'transparent' };
+    if (/^#[0-9a-fA-F]{6}$/.test(bg))
+        return { kind: 'color', color: '0x' + bg.slice(1) };
+    if (/^#[0-9a-fA-F]{3}$/.test(bg))
+        return { kind: 'color', color: '0x' + [...bg.slice(1)].map((c) => c + c).join('') };
+    const p = resolve(bg);
+    if (!existsSync(p))
+        throw new Error(`background not found: ${p} (use "#rrggbb", "checker", or the path of an image, GIF or video)`);
+    const st = statSync(p);
+    if (!st.isFile())
+        throw new Error(`background is not a file: ${p}`);
+    try {
+        accessSync(p, constants.R_OK);
+    }
+    catch {
+        throw new Error(`background is not readable: ${p}`);
+    }
+    const key = `${p}|${st.size}|${st.mtimeMs}`;
+    const hit = bgCache.get(key);
+    if (hit)
+        return hit;
+    // ffmpeg itself (not ffprobe, which rigcast never needed) names the demuxer and the streams on stderr
+    const r = spawnSync(FFMPEG, ['-hide_banner', '-nostdin', '-i', p], { encoding: 'utf8', timeout: 20000 });
+    if (r.error)
+        throw startError(FFMPEG, r.error);
+    const info = r.stderr || '';
+    const fmt = /Input #0, (.+?), from '/.exec(info)?.[1] ?? '';
+    if (!fmt || !/Stream #0:\d+.*?: Video: /.test(info)) {
+        const why = info.split('\n').filter((l) => /error|invalid/i.test(l)).join(' ').trim().slice(0, 300);
+        throw new Error(`background is not an image or video ffmpeg can read: ${p}${why ? ` (${why})` : ''}`);
+    }
+    // image2 / *_pipe demuxers (png, jpeg, webp, bmp ...) take -loop 1; GIF, APNG and video loop with -stream_loop
+    const out = /(_pipe|^image2)$/.test(fmt) ? { kind: 'image', path: p } : { kind: 'video', path: p };
+    bgCache.set(key, out);
+    return out;
+}
+function bgInput(bg, w, h, fps) {
+    const b = classifyBackground(bg);
+    const fit = `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,format=rgba`;
+    if (b.kind === 'image')
+        return { args: ['-loop', '1', '-framerate', String(fps), '-i', b.path], filter: fit };
+    if (b.kind === 'video')
+        return { args: ['-stream_loop', '-1', '-i', b.path], filter: `setpts=PTS-STARTPTS,fps=${fps},${fit}` };
+    if (b.kind === 'checker') {
         const c = Math.max(8, Math.round(Math.min(w, h) / 40));
         return {
             args: ['-f', 'lavfi', '-i', `color=c=0xcfcfcf:s=${w}x${h}:r=${fps}`],
             filter: `geq=lum='if(eq(mod(floor(X/${c})+floor(Y/${c}),2),0),207,160)':cb=128:cr=128,format=rgba`,
         };
     }
-    const col = (bg && /^#[0-9a-fA-F]{6}$/.test(bg)) ? '0x' + bg.slice(1) : '0x1d2230';
-    return { args: ['-f', 'lavfi', '-i', `color=c=${col}:s=${w}x${h}:r=${fps}`], filter: 'format=rgba' };
+    if (b.kind === 'transparent')
+        throw new Error('background "transparent": the preview is an MP4 and has no alpha. The webm / mov / png outputs are transparent already; use "checker" to see the transparency in the preview.');
+    return { args: ['-f', 'lavfi', '-i', `color=c=${b.color}:s=${w}x${h}:r=${fps}`], filter: 'format=rgba' };
 }
 /** Starts one ffmpeg that reads PNG frames (straight alpha, in order) on stdin and writes every requested output. */
 export function startEncoder(job) {
     const { width: w, height: h, fps, outputs: o } = job;
     const threads = String(job.threads ?? 4);
-    const args = ['-hide_banner', '-loglevel', 'error', '-y',
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', ...(job.onEncoded ? ['-progress', 'pipe:1'] : []),
         '-f', 'image2pipe', '-c:v', 'png', '-framerate', String(fps), '-i', 'pipe:0'];
     let next = 1;
     let audioIdx = -1;
@@ -83,24 +182,66 @@ export function startEncoder(job) {
     let stderr = '';
     ff.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000)
         stderr = stderr.slice(-20000); });
+    let progressText = '';
+    ff.stdout.on('data', (d) => {
+        if (!job.onEncoded)
+            return;
+        progressText = (progressText + d.toString()).slice(-4000);
+        const all = [...progressText.matchAll(/^frame=(\d+)$/gm)];
+        if (all.length) {
+            job.onEncoded(Number(all[all.length - 1][1]));
+            progressText = progressText.slice(all[all.length - 1].index + 6);
+        }
+    });
+    // Any failure of the ffmpeg process rejects pending and later write() / end() calls at once (a dead ffmpeg
+    // never emits 'drain', so a write waiting for it used to hang the render).
+    let failure = null;
+    let exitedOk = false;
+    let rejectFailed;
+    const failed = new Promise((_, fail) => { rejectFailed = fail; });
+    failed.catch(() => { });
+    const setFailure = (e) => { if (failure || exitedOk)
+        return; failure = e; rejectFailed(e); };
+    const tail = (n) => stderr.trim().slice(-n);
     const done = new Promise((ok, fail) => {
-        ff.on('error', fail);
-        ff.on('close', (code) => (code === 0 ? ok() : fail(new Error(`ffmpeg exited ${code}: ${stderr.trim().slice(-2000)}`))));
+        ff.on('error', (e) => { setFailure(startError(FFMPEG, e)); fail(failure); });
+        ff.on('close', (code, signal) => {
+            if (code === 0) {
+                exitedOk = true;
+                ok();
+                return;
+            }
+            setFailure(new Error(`ffmpeg exited ${code ?? signal}: ${tail(2000)}`));
+            fail(failure);
+        });
     });
     done.catch(() => { });
-    let broken = null;
-    ff.stdin.on('error', (e) => { broken = e; });
+    // EPIPE: ffmpeg stopped reading. Its 'close' (with the exit code and stderr) normally follows within milliseconds.
+    ff.stdin.on('error', (e) => { setTimeout(() => setFailure(new Error(`ffmpeg stopped reading frames: ${tail(800) || e.message}`)), 1000).unref(); });
     return {
         args,
-        write: (buf) => new Promise((ok, fail) => {
-            if (broken)
-                return fail(new Error(`ffmpeg stopped: ${stderr.trim().slice(-800) || broken.message}`));
+        write: (buf) => {
+            if (failure)
+                return Promise.reject(failure);
+            if (exitedOk)
+                return Promise.reject(new Error('ffmpeg finished before all frames were written'));
             if (ff.stdin.write(buf))
-                ok();
-            else
-                ff.stdin.once('drain', ok);
-        }),
-        end: async () => { ff.stdin.end(); await done; },
+                return Promise.resolve();
+            return Promise.race([new Promise((ok) => ff.stdin.once('drain', ok)), failed]);
+        },
+        end: async () => {
+            if (failure)
+                throw failure;
+            ff.stdin.end();
+            await Promise.race([done, failed]);
+        },
+        /** The ffmpeg failure, if any (ENOENT, a non-zero exit, a broken pipe). */
+        get error() { return failure; },
+        /** Kill ffmpeg (after a failed render) so it does not wait on stdin forever. */
+        abort: () => { if (ff.exitCode === null && !ff.killed) {
+            ff.stdin.destroy();
+            ff.kill('SIGKILL');
+        } },
     };
 }
 export function run(cmd, args, input) {
@@ -110,7 +251,7 @@ export function run(cmd, args, input) {
         let err = '';
         p.stdout.on('data', (d) => out.push(d));
         p.stderr.on('data', (d) => { err += d.toString(); });
-        p.on('error', fail);
+        p.on('error', (e) => fail(startError(cmd, e)));
         p.on('close', (code) => (code === 0 ? ok({ stdout: Buffer.concat(out), stderr: err }) : fail(new Error(`${cmd} exited ${code}: ${err.slice(-1500)}`))));
         if (input)
             p.stdin.end(input);

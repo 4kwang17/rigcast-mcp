@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { analyzeEmotion } from './emotion.js';
 import { decodePcm, SR } from './audio.js';
 import { estimateSeconds } from './lipsync.js';
+import { expandHome, isSrtText } from './paths.js';
 /** Cut leading/trailing silence (below -45 dBFS in 10 ms windows), keeping `pad` seconds. TTS output often starts with a long pause. */
 export function trimSilence(pcm, sr = SR, pad = 0.06) {
     const win = Math.round(sr * 0.01);
@@ -51,11 +52,16 @@ export async function timeScript(input, baseDir = process.cwd()) {
     const leadIn = input.lead_in ?? 0.4;
     const tail = input.tail ?? 0.6;
     const lang = input.lang ?? 'auto';
-    const abs = (p) => resolve(baseDir, p);
+    const abs = (p) => resolve(baseDir, expandHome(p));
     let raw = [];
     let globalAudio;
     if (input.srt) {
-        const srtText = existsSync(abs(input.srt)) ? readFileSync(abs(input.srt), 'utf8') : input.srt;
+        let srtText = input.srt;
+        if (!isSrtText(input.srt)) {
+            if (!existsSync(abs(input.srt)))
+                throw new Error(`srt file not found: ${abs(input.srt)} (pass an absolute path, a '~/...' path, or the SRT text itself)`);
+            srtText = readFileSync(abs(input.srt), 'utf8');
+        }
         const cues = parseSrt(srtText);
         if (!cues.length)
             throw new Error('SRT has no cues');
@@ -70,7 +76,7 @@ export async function timeScript(input, baseDir = process.cwd()) {
     if (input.audio) {
         const p = abs(input.audio);
         if (!existsSync(p))
-            throw new Error(`audio not found: ${input.audio}`);
+            throw new Error(`audio not found: ${p}`);
         globalAudio = { path: p, pcm: await decodePcm(p) };
     }
     const lines = [];
@@ -82,7 +88,7 @@ export async function timeScript(input, baseDir = process.cwd()) {
         if (l.audio) {
             const p = abs(l.audio);
             if (!existsSync(p))
-                throw new Error(`line ${i + 1}: audio not found: ${l.audio}`);
+                throw new Error(`line ${i + 1}: audio not found: ${p}`);
             pcm = await decodePcm(p);
             if (input.trim_silence !== false)
                 pcm = trimSilence(pcm);

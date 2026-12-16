@@ -80,13 +80,13 @@ export function proposeSpineMapping(info) {
         }
     }
     else {
-        // Blue Archive-style dedicated mouth tracks (Talk_01_M) first; never take a body action track (Talk_01_A)
+        // memorial-lobby-style dedicated mouth tracks (Talk_01_M) first; never take a body action track (Talk_01_A)
         const anim = pick(/_M$/) || names.find((n) => !used.has(n) && MOUTH_ANIM_RE.test(n) && !/_A$/.test(n));
         if (anim) {
             used.add(anim);
             mouth = { mode: 'animation', animation: anim, track: 4, style: 'alpha' };
             if (/_M$/.test(anim))
-                notes.push(`"${anim}" looks like a Blue Archive-style mouth track (Talk_xx_M); it is played on track 4 and faded by the voice envelope`);
+                notes.push(`"${anim}" looks like a memorial-lobby-style mouth track (Talk_xx_M); it is played on track 4 and faded by the voice envelope`);
         }
         else {
             const bone = info.bones.find((b) => /(^|[_\-\s.])(mouth|jaw|lips?)([_\-\s.]|$)|口/i.test(b));

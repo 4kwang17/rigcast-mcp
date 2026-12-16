@@ -2,22 +2,27 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Stage } from './browser.js';
 import { startEncoder, orderedSink, run, FFMPEG } from './encode.js';
-import { live2dCatalog, relUrl, resolveModel } from './model.js';
+import { live2dCatalog, relUrl, resolveCharacter } from './model.js';
 import { cubismCorePath, live2dPluginPath, spineRuntimePath, spineRuntimeKey, CUBISM_LICENSE_URL } from './runtimes.js';
 import { emotionAction, loadMapping, proposeLive2DMapping, proposeSpineMapping } from './mapping.js';
 import { resolveFrame } from './presets.js';
 import { timeScript } from './script.js';
 import { emptyTrack, mouthFromPcm, mouthFromText, place, VOWEL_FORM } from './lipsync.js';
 import { mix, SR, writeWav } from './audio.js';
+import { loadLivLiv } from './livliv.js';
 import { defaultOutDir } from './paths.js';
 const log = (m) => process.stderr.write(`[rigcast] ${m}\n`);
 /** Open a stage, load the model, settle the mapping and place the character. Caller must close loaded.stage. */
 export async function loadCharacter(o) {
-    const files = resolveModel(o.model, o.atlas);
+    const files = resolveCharacter(o.model, o.atlas);
     const fr = resolveFrame(o.preset, o.width, o.height, o.placement);
     const warnings = [];
     const stage = new Stage(log);
     try {
+        if (files.kind === 'livliv') {
+            const L = await loadLivLiv(stage, files, fr, o, log);
+            return { stage, files, ...L, width: fr.width, height: fr.height };
+        }
         await stage.open();
         const scripts = [];
         if (files.kind === 'spine') {
@@ -173,10 +178,10 @@ export function buildTimeline(ts, kind, map, info, fps, opts = {}) {
     const gain = opts.mouthGain ?? 1;
     if (map.mouth) {
         if (ts.globalAudio)
-            place(mouth, mouthFromPcm(ts.globalAudio.pcm, { fps, sr: SR, leadMs: opts.lipLeadMs }), 0, gain);
+            place(mouth, mouthFromPcm(ts.globalAudio.pcm, { fps, sr: SR, leadMs: opts.lipLeadMs, text: ts.lines.map((l) => l.text).join(' '), lang: ts.lines[0]?.emo.lang }), 0, gain);
         for (const l of ts.lines) {
             if (l.pcm)
-                place(mouth, mouthFromPcm(l.pcm, { fps, sr: SR, leadMs: opts.lipLeadMs }), F(l.start), gain);
+                place(mouth, mouthFromPcm(l.pcm, { fps, sr: SR, leadMs: opts.lipLeadMs, text: l.text, lang: l.emo.lang }), F(l.start), gain);
             else if (!ts.globalAudio)
                 place(mouth, mouthFromText(l.text, l.emo.lang, l.end - l.start, fps), F(l.start), gain);
         }
@@ -194,7 +199,7 @@ function stamp() {
     const p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
-export async function renderClip(o) {
+export async function renderClip(o, hooks = {}) {
     const t0 = Date.now();
     const fps = o.fps ?? 30;
     if (fps < 1 || fps > 60)
@@ -208,53 +213,74 @@ export async function renderClip(o) {
     const outDir = resolve(o.outDir || defaultOutDir());
     mkdirSync(outDir, { recursive: true });
     const name = safeName(o.name || `rigcast-${stamp()}`);
+    // output paths are known before Chrome starts, so a caller polling a long render can show them
+    const clips = ts.lines.filter((l) => l.pcm).map((l) => ({ pcm: l.pcm, start: l.start }));
+    if (ts.globalAudio)
+        clips.unshift({ pcm: ts.globalAudio.pcm, start: 0 });
+    const audio = clips.length ? join(outDir, `${name}.wav`) : null;
+    const outputs = {};
+    if (formats.includes('webm'))
+        outputs.webm = join(outDir, `${name}.webm`);
+    if (formats.includes('mov'))
+        outputs.mov = join(outDir, `${name}.mov`);
+    if (formats.includes('png'))
+        outputs.pngDir = join(outDir, `${name}_frames`);
+    if (formats.includes('preview'))
+        outputs.preview = join(outDir, `${name}.preview.mp4`);
+    const timelinePath = join(outDir, `${name}.timeline.json`);
+    const planned = { ...(outputs.webm && { webm: outputs.webm }), ...(outputs.mov && { mov: outputs.mov }), ...(outputs.pngDir && { png_dir: outputs.pngDir }), ...(outputs.preview && { preview: outputs.preview }), ...(audio && { audio }), timeline: timelinePath };
+    // the MP4 preview has no alpha: "transparent" shows the checkerboard there (webm / mov / png stay transparent)
+    const background = o.background === 'transparent' ? 'checker' : o.background;
+    const bgWarning = o.background === 'transparent' && outputs.preview ? ['background "transparent": the MP4 preview has no alpha, so it shows a checkerboard; webm / mov / png are transparent'] : [];
+    const total = Math.max(1, Math.round(ts.duration * fps));
+    const progress = hooks.onProgress ?? (() => { });
+    progress({ stage: 'loading', done: 0, total, outputs: planned });
+    log(`starting headless Chrome for ${name}`);
     const L = await loadCharacter(o);
+    let enc = null;
     try {
         const tl = buildTimeline(ts, L.files.kind, L.mapping, L.info, fps, { seed: o.seed, mouthGain: o.mouthGain, lipLeadMs: o.lipLeadMs });
-        // audio track
-        let audio = null;
-        const clips = ts.lines.filter((l) => l.pcm).map((l) => ({ pcm: l.pcm, start: l.start }));
-        if (ts.globalAudio)
-            clips.unshift({ pcm: ts.globalAudio.pcm, start: 0 });
-        if (clips.length) {
-            audio = join(outDir, `${name}.wav`);
+        if (audio)
             writeWav(audio, mix(clips, tl.frames / fps));
-        }
-        const outputs = {};
-        if (formats.includes('webm'))
-            outputs.webm = join(outDir, `${name}.webm`);
-        if (formats.includes('mov'))
-            outputs.mov = join(outDir, `${name}.mov`);
-        if (formats.includes('png')) {
-            outputs.pngDir = join(outDir, `${name}_frames`);
-            if (existsSync(outputs.pngDir))
-                rmSync(outputs.pngDir, { recursive: true });
-        }
-        if (formats.includes('preview'))
-            outputs.preview = join(outDir, `${name}.preview.mp4`);
-        const enc = startEncoder({ width: L.width, height: L.height, fps, frames: tl.frames, outputs, audio, background: o.background });
-        const sink = orderedSink(0, enc.write);
+        if (outputs.pngDir && existsSync(outputs.pngDir))
+            rmSync(outputs.pngDir, { recursive: true });
+        // progress counts frames ffmpeg has encoded; frames handed to its pipe can run well ahead of the VP9 encoder
+        let written = 0, encoded = 0;
+        const report = () => progress({ stage: written < tl.frames ? 'rendering' : 'encoding', done: Math.min(written, encoded), total: tl.frames });
+        enc = startEncoder({ width: L.width, height: L.height, fps, frames: tl.frames, outputs, audio, background, onEncoded: (n) => { encoded = n; report(); } });
+        const write = enc.write;
+        const sink = orderedSink(0, async (buf) => { await write(buf); written++; report(); });
         L.stage.setSink((buf, i) => sink.push(buf, i));
-        const stats = await L.stage.call('run', {
-            fps, frames: tl.frames, capture: 'all', cues: tl.cues,
-            mouth: { open: Array.from(tl.mouth.open, (v) => +v.toFixed(3)), form: Array.from(tl.mouth.form, (v) => +v.toFixed(3)), vowel: tl.mouth.vowel },
-            postUrl: `${L.stage.base}frame?s=1`,
-        });
+        progress({ stage: 'rendering', done: 0, total: tl.frames });
+        let stats;
+        try {
+            stats = await L.stage.call('run', {
+                fps, frames: tl.frames, capture: 'all', cues: tl.cues,
+                mouth: { open: Array.from(tl.mouth.open, (v) => +v.toFixed(3)), form: Array.from(tl.mouth.form, (v) => +v.toFixed(3)), vowel: tl.mouth.vowel },
+                postUrl: `${L.stage.base}frame?s=1`,
+            });
+        }
+        catch (e) {
+            throw enc.error ?? e; // the page only sees "frame sink refused"; ffmpeg's own error says why
+        }
         await enc.end();
         const timeline = {
             fps, frames: tl.frames, duration: +(tl.frames / fps).toFixed(3), width: L.width, height: L.height,
             lines: tl.lines, cues: tl.cues,
         };
-        const timelinePath = join(outDir, `${name}.timeline.json`);
         writeFileSync(timelinePath, JSON.stringify(timeline, null, 1));
         return {
-            outputs: { ...(outputs.webm && { webm: outputs.webm }), ...(outputs.mov && { mov: outputs.mov }), ...(outputs.pngDir && { png_dir: outputs.pngDir }), ...(outputs.preview && { preview: outputs.preview }), ...(audio && { audio }), timeline: timelinePath },
+            outputs: planned,
             model: { kind: L.files.kind, version: L.files.kind === 'spine' ? L.files.version : L.info.coreVersion, mapping: L.mappingSource },
             fps, frames: sink.written, duration: timeline.duration, size: [L.width, L.height],
             placement: L.placed, lines: tl.lines,
             render_seconds: +((Date.now() - t0) / 1000).toFixed(1), gpu: L.stage.gpu,
-            warnings: [...ts.warnings, ...L.warnings, ...tl.warnings, ...(stats.warnings || [])].filter((w, i, a) => a.indexOf(w) === i),
+            warnings: [...ts.warnings, ...L.warnings, ...tl.warnings, ...(stats.warnings || []), ...bgWarning].filter((w, i, a) => a.indexOf(w) === i),
         };
+    }
+    catch (e) {
+        enc?.abort();
+        throw e;
     }
     finally {
         await L.stage.close();
@@ -323,9 +349,9 @@ export async function inspectModel(o) {
         const f = L.files;
         return {
             kind: f.kind,
-            files: f.kind === 'spine' ? { skeleton: f.skeleton, atlas: f.atlas, binary: f.binary } : { model3: f.model3 },
+            files: f.kind === 'spine' ? { skeleton: f.skeleton, atlas: f.atlas, binary: f.binary } : f.kind === 'live2d' ? { model3: f.model3 } : { [f.source]: f.file, ...(f.pictures ? { pictures: f.pictures } : {}) },
             version: f.kind === 'spine' ? f.version : undefined,
-            runtime: f.kind === 'spine' ? `spine-webgl ${spineRuntimeKey(f.version)}` : `pixi-live2d-display (Cubism 4 framework) + Cubism Core ${L.info.coreVersion}`,
+            runtime: f.kind === 'spine' ? `spine-webgl ${spineRuntimeKey(f.version)}` : f.kind === 'livliv' ? `@livliv-dev/player ${L.info.coreVersion.replace('livliv-player ', '')} (Apache-2.0)` : `pixi-live2d-display (Cubism 4 framework) + Cubism Core ${L.info.coreVersion}`,
             info: L.info,
             mapping_in_use: L.mappingSource,
             current_mapping: L.mappingSource === 'proposed' ? undefined : L.mapping,

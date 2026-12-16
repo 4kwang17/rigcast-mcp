@@ -1,0 +1,6 @@
+codec_name=vp9
+width=1080
+height=1920
+pix_fmt=yuv420p
+TAG:alpha_mode=1
+codec_name=opus

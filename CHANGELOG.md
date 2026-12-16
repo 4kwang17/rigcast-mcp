@@ -53,6 +53,8 @@ feature docs in `docs/features/` give the commands.
   r went from 0.181 to 0.767.
 - A PSD or `.livliv` kept beside a Spine export read the Spine mapping file.
 - `inspect_model` ignored `out_dir` (`inspect_model_ignored_out_dir`).
+- `npm test` passed a folder to `node --test`, which Node 26 accepts and Node 22 (the CI version) reads as a missing
+  module, so CI would have failed before running a test. It now passes the glob `test/*.test.mjs`.
 
 ### Honesty fixes
 

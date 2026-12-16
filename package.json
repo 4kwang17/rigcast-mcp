@@ -24,7 +24,7 @@
   },
   "scripts": {
     "build": "tsc -p . && chmod +x dist/cli.js",
-    "test": "node --test --test-concurrency=1 test/",
+    "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
     "fetch-test-models": "node scripts/fetch-test-models.mjs"
   },
   "keywords": [

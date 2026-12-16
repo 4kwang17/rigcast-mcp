@@ -586,10 +586,10 @@ export function dialogueOptions(a: DialogueArgs): DialogueOptions {
 
 export const DIALOGUE_DESCRIPTION = 'Renders a scripted two-host dialogue (banter, 掛け合い, 만담) into ONE transparent clip. '
   + 'Each line has a `speaker`; that host talks with lip sync from its audio (or text), the other host listens: rule-based reactions mirror the speaker\'s strong emotion 0.3 s into the line, nod at sentence ends and audio pauses (at least 1.2 s apart), and go back to neutral within 1 s after the line instead of freezing. '
-  + 'The listener\'s mouth stays shut, the two hosts never overlap on screen, and their blinks are kept at least 6 frames apart. '
+  + 'The listener\'s lip-sync mouth stays shut (an expression\'s own mouth shape, e.g. surprised, still shows), the two hosts never overlap on screen, and their blink onsets are kept at least 6 frames apart. '
   + 'Override any reaction per line with `reaction`, or pass your own `emotion`/`intensity`/`motion` per line. '
   + 'Try it with no files: cast [{id:"kyu", model:"builtin:kyu"}, {id:"tally", model:"builtin:tally"}]. '
-  + 'Deterministic: the same call gives the same frames. Outputs: webm/mov/png/preview of the whole canvas, one mixed WAV, a speaker-labelled SRT, '
+  + 'Deterministic on a given machine: the same call gives the same frames. Outputs: webm/mov/png/preview of the whole canvas, one mixed WAV, a speaker-labelled SRT, '
   + 'and a timeline JSON (line times, speaker, every generated reaction and blink). The hosts render one after the other at tile size, then one ffmpeg pass composites them: on a 14 s 1080x1920 test this took about 1.15x the time of a single-host render_clip of the same size, with a lower peak memory.';
 
 /** Registers render_dialogue on a server. */

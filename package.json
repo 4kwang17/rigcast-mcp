@@ -45,7 +45,7 @@
     "spine-webgl-41": "npm:@esotericsoftware/spine-webgl@^4.1.56",
     "spine-webgl-42": "npm:@esotericsoftware/spine-webgl@^4.2.121",
     "spine-webgl-43": "npm:@esotericsoftware/spine-webgl@^4.3.14",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

@@ -47,7 +47,7 @@ const placementSchema = z.object({
 const modelArgs = {
     model: z.string().describe('Absolute path to a Spine skeleton (.skel / .skel.bytes / .json, atlas next to it) or a Live2D .model3.json / .moc3, or a folder holding one.'),
     atlas: z.string().optional().describe('Spine .atlas path if it is not next to the skeleton with the same name.'),
-    mapping: z.union([z.string(), z.record(z.any())]).optional().describe('Mapping JSON path or inline object (see inspect_model\'s proposed_mapping). Default: <model>.rigcast.json next to the model, else auto-detected.'),
+    mapping: z.union([z.string(), z.record(z.string(), z.any())]).optional().describe('Mapping JSON path or inline object (see inspect_model\'s proposed_mapping). Default: <model>.rigcast.json next to the model, else auto-detected.'),
     preset: z.enum(Object.keys(PRESETS)).optional().describe('Canvas + placement preset (see list_presets). Default shorts-bust.'),
     width: z.number().int().optional().describe('Custom canvas width (even).'),
     height: z.number().int().optional().describe('Custom canvas height (even).'),
